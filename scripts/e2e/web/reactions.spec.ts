@@ -37,9 +37,11 @@ test('react with any emoji from the picker: search, skin tone, realtime, recents
     await expect(peerRow).toBeVisible();
 
     const picker = page.getByRole('dialog', { name: 'Choose a reaction' });
+    // Desktop: from the hover toolbar. Phones: the button under the message.
     const openPicker = async () => {
       if (desktop) await row.hover();
-      await row.getByRole('button', { name: 'Add reaction', exact: true }).click();
+      const actions = desktop ? row.getByRole('toolbar', { name: 'Message actions' }) : row;
+      await actions.getByRole('button', { name: 'Add reaction', exact: true }).click();
       await expect(picker).toBeVisible();
     };
     const searchFor = async (query: string) => {

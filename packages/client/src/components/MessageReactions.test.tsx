@@ -6,7 +6,20 @@ import {
   recordRecentReaction,
   useRecentReactionsStore,
 } from "../stores/recent-reactions";
-import { MessageReactions } from "./MessageReactions";
+import { useMessageReactions } from "../hooks/useMessageReactions";
+import { MessageReactions as Reactions } from "./MessageReactions";
+
+// The chips and buttons under a message on touch devices, with the reaction
+// state SharedChatMessage gives them.
+function MessageReactions({
+  reactions,
+  onSetReaction,
+}: {
+  reactions: MessageReactionSummary[];
+  onSetReaction: (emoji: string, active: boolean) => Promise<void>;
+}) {
+  return <Reactions controller={useMessageReactions(reactions, onSetReaction)} />;
+}
 
 beforeAll(() => {
   vi.stubGlobal(

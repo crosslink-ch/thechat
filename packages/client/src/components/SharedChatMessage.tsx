@@ -1,9 +1,14 @@
 import type { ChatMessage } from "@thechat/shared";
-import type { ReactNode } from "react";
+import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useMessageReactions } from "../hooks/useMessageReactions";
 import { useProfilePicture } from "../hooks/useProfilePicture";
 import { useBotAppearance } from "../lib/bot-appearance";
+import { availableMessageActions } from "../lib/message-actions";
+import { useMessageToolbarStore, usingKeyboard } from "../stores/message-toolbar";
 import { Avatar } from "./Avatar";
+import { MessageActionsToolbar, MESSAGE_TOOLBAR_QUERY } from "./MessageActionsToolbar";
 import { MessageReactions } from "./MessageReactions";
+import { useMediaQuery } from "./ResponsiveShell";
 import { ThreadReplySummary } from "./ThreadReplySummary";
 import { SharedMessageAttachments } from "./SharedMessageAttachments";
 import {
@@ -111,20 +116,86 @@ export function SharedChatMessage({
   const fullTime = formatFullMessageTimestamp(message.createdAt);
   const dateTime = getValidMessageDateTime(message.createdAt);
 
+  const reactions = useMessageReactions(
+    message.reactions ?? [],
+    onSetReaction
+      ? (emoji, active) => onSetReaction(message.id, emoji, active)
+      : undefined,
+  );
+  const [actionError, setActionError] = useState<string | null>(null);
+  const openThread = canOpenThread
+    ? () => onOpenThread!(threadRootId, { focus: true })
+    : undefined;
+  const actionTarget = {
+    messageId: message.id,
+    saved: !message.id.startsWith("optimistic:") && !message.interim,
+    text: message.content ?? "",
+    openThread,
+  };
+  const actions = availableMessageActions(actionTarget);
+  const hasActions = reactions.canReact || actions.length > 0;
+  // Mouse and trackpad: one floating toolbar on the hovered or keyboard
+  // focused message. Touch: the buttons under the message.
+  const hoverToolbar = useMediaQuery(MESSAGE_TOOLBAR_QUERY) && hasActions;
+  // Keyed by row, not message: a thread's root shows in the conversation and
+  // in the thread panel at the same time.
+  const rowKey = useId();
+  const toolbarActive = useMessageToolbarStore(
+    (state) => hoverToolbar && state.activeId === rowKey,
+  );
+  const rowRef = useRef<HTMLDivElement>(null);
+  const { activate, deactivate, setLocked } = useMessageToolbarStore.getState();
+  const toolbarHandlers = hoverToolbar
+    ? {
+        // Move, not enter: React misses the enter when a panel opens under a
+        // resting pointer. Activating an active row is a no-op.
+        onPointerMove: (event: { pointerType: string }) => {
+          if (event.pointerType !== "touch") activate(rowKey);
+        },
+        onPointerLeave: () => deactivate(rowKey),
+        onFocus: () => {
+          if (usingKeyboard()) activate(rowKey);
+        },
+        onBlur: (event: FocusEvent<HTMLDivElement>) => {
+          const row = event.currentTarget;
+          if (!row.contains(event.relatedTarget) && !row.matches(":hover")) {
+            deactivate(rowKey);
+          }
+        },
+      }
+    : {};
+  // The toolbar stays while its picker or menu is open; afterwards it stays
+  // only if the pointer or the keyboard focus is still on the message.
+  const onMenuOpenChange = (open: boolean) => {
+    setLocked(rowKey, open);
+    if (open) return;
+    requestAnimationFrame(() => {
+      const row = rowRef.current;
+      if (!row || row.matches(":hover")) return;
+      if (usingKeyboard() && row.contains(document.activeElement)) return;
+      deactivate(rowKey);
+    });
+  };
+
   return (
     <div
+      {...toolbarHandlers}
+      ref={rowRef}
       data-message-id={message.id}
       data-message-grouped={merged ? "true" : "false"}
       data-mentions-you={mentionsYou ? "true" : undefined}
       data-message-interim={message.interim ? "true" : undefined}
       data-message-highlighted={highlighted ? "true" : undefined}
       data-thread-open={threadOpen ? "true" : undefined}
+      data-actions-active={toolbarActive ? "true" : undefined}
       className={`group/message group relative flex gap-2.5 px-5 transition-colors duration-100 ${
         highlighted
           ? "bg-accent/[0.12] shadow-[inset_3px_0_0_var(--color-accent)]"
-          : threadOpen
-            ? "bg-accent/[0.06] hover:bg-white/[0.025]"
-            : "hover:bg-white/[0.025]"
+          : toolbarActive
+            ? "bg-white/[0.035]"
+            : threadOpen
+              ? "bg-accent/[0.06] hover:bg-white/[0.025]"
+              : "hover:bg-white/[0.025]"
       } ${merged ? "py-0.5" : "pb-0.5 pt-2.5"} ${
         message.interim ? "text-text-muted opacity-75" : ""
       }`}
@@ -200,19 +271,27 @@ export function SharedChatMessage({
         )}
         {(onSetReaction || message.content || canOpenThread) && (
           <MessageReactions
+            controller={reactions}
+            toolbar={hoverToolbar}
+            active={toolbarActive}
             copyText={message.content}
-            reactions={message.reactions ?? []}
-            onSetReaction={onSetReaction ? (emoji, active) =>
-              onSetReaction(message.id, emoji, active) : undefined
-            }
-            onReplyInThread={
-              canOpenThread
-                ? () => onOpenThread!(threadRootId, { focus: true })
-                : undefined
-            }
+            onReplyInThread={openThread}
+            actionError={actionError}
+            onActionError={setActionError}
+            onPickerOpenChange={onMenuOpenChange}
           />
         )}
       </div>
+      {hoverToolbar && (
+        <MessageActionsToolbar
+          visible={toolbarActive}
+          reactions={reactions}
+          target={actionTarget}
+          actions={actions}
+          onMenuOpenChange={onMenuOpenChange}
+          onActionResult={setActionError}
+        />
+      )}
     </div>
   );
 }

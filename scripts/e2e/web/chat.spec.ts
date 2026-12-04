@@ -31,8 +31,9 @@ test('channels, DMs, real-time delivery, attachments and short phone viewport', 
     await editor.fill(content);
     await page.getByTitle('Send message', { exact: true }).click();
     await expect(peer.getByText(content, { exact: true })).toBeVisible();
-    if (info.project.name === 'chromium-desktop') await page.getByText(content, { exact: true }).hover();
-    await page.getByRole('button', { name: 'Add reaction', exact: true }).first().click();
+    const sent = page.locator('[data-message-id]').filter({ hasText: content });
+    if (info.project.name === 'chromium-desktop') await sent.hover();
+    await sent.getByRole('button', { name: 'Add reaction', exact: true }).first().click();
     await page.getByRole('dialog', { name: 'Choose a reaction' }).getByRole('button', { name: 'thumbs up sign' }).first().click();
     await expect.poll(async () => {
       const messages = await call(request, 'GET', `/messages/${f.channel.id}`, undefined, f.a.accessToken);

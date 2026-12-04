@@ -16,16 +16,23 @@ before(async () => {
 after(async () => { await server?.close(); });
 
 const source = "  **Hello** 👋\n\n```ts\nconst answer = 42;\n```\n";
+// A mouse gets the hover toolbar at any width; touch keeps the buttons under the message.
+const cases = [
+  { width: 1280, touch: false },
+  { width: 500, touch: false },
+  { width: 390, touch: true },
+  { width: 320, touch: true },
+];
 test("copy uses the real browser clipboard in shared chat views", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const view of ["channel", "hermes"]) {
-    for (const width of [1280, 390, 320]) {
-      await t.test(`${view}, ${width}px`, async () => {
+    for (const { width, touch } of cases) {
+      await t.test(`${view}, ${width}px, ${touch ? "touch" : "mouse"}`, async () => {
         const context = await browser.newContext({
           viewport: { width, height: 800 },
           permissions: ["clipboard-read", "clipboard-write"],
-          hasTouch: width < 1024,
+          hasTouch: touch,
         });
         try {
           const page = await context.newPage();
@@ -33,21 +40,36 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(`${baseUrl}/browser-tests/fixtures/chat.html?view=${view}&copy=1`);
           const row = page.locator('[data-message-id="message-29"]');
-          const copy = row.getByRole("button", { name: "Copy message" });
-          await copy.waitFor();
+          const reactedRow = page.locator('[data-message-id="message-28"]');
+          const actions = (target) => (touch ? target : target.getByRole("toolbar", { name: "Message actions" }));
+          const copyName = touch ? "Copy message" : "Copy text";
+          const copy = actions(row).getByRole("button", { name: copyName, exact: true });
+          const reactedCopy = actions(reactedRow).getByRole("button", { name: copyName, exact: true });
+          const label = (el) => el.getAttribute(el.hasAttribute("data-tooltip") ? "data-tooltip" : "title");
+          // With a mouse the buttons are in the toolbar of the hovered message.
+          const clickCopy = async () => {
+            if (!touch) await row.hover();
+            await copy.click();
+          };
+          const shownToolbars = page.locator('[data-message-toolbar][data-visible="true"]');
+          await copy.waitFor({ state: "attached" });
           await row.scrollIntoViewIfNeeded();
           await page.evaluate(() => document.fonts.ready);
-          if (width > 1023) {
+          const opacity = () => copy.evaluate((el) => getComputedStyle(el.closest("[data-message-toolbar], [data-message-actions]")).opacity);
+          if (!touch) {
             await page.mouse.move(0, 0);
-            assert.equal(await copy.locator("..").evaluate((el) => getComputedStyle(el).opacity), "0");
+            assert.equal(await opacity(), "0");
+            assert.equal(await shownToolbars.count(), 0, "no toolbar at rest");
             await row.hover();
+            await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-message-id="message-29"] [data-message-toolbar]')).opacity === "1");
+            assert.equal(await shownToolbars.count(), 1, "one toolbar, on the hovered message");
           }
-          assert.equal(await copy.locator("..").evaluate((el) => getComputedStyle(el).opacity), "1");
-          const reaction = row.getByRole("button", { name: "Add reaction" });
+          assert.equal(await opacity(), "1");
+          const reaction = actions(row).getByRole("button", { name: "Add reaction" });
           const a = await reaction.boundingBox();
           const b = await copy.boundingBox();
-          assert.ok(a && b && a.x + a.width <= b.x && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 1, "actions must be adjacent, vertically centered and not overlapping");
-          if (width < 1024) assert.ok(b.width >= 44 && b.height >= 44, "touch target must be at least 44px");
+          assert.ok(a && b && a.x + a.width <= b.x && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 1, "actions must be in one row, vertically centered and not overlapping");
+          if (touch) assert.ok(b.width >= 44 && b.height >= 44, "touch target must be at least 44px");
           assert.ok(b.x >= 0 && b.x + b.width <= width);
           const copyStyle = await copy.evaluate((el) => {
             const style = getComputedStyle(el);
@@ -57,26 +79,46 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
           assert.equal(copyStyle.border, "0px", "copy must not have oversized outlined chrome");
           assert.equal(copyStyle.background, "rgba(0, 0, 0, 0)", "copy hit area stays visually transparent");
           assert.ok(copyStyle.iconWidth <= 16 && copyStyle.iconHeight <= 16, "copy glyph stays small");
-          assert.equal(await reaction.evaluate((el) => getComputedStyle(el).borderTopWidth), "1px", "reaction chrome is unchanged");
-          const previousCopy = await page.locator('[data-message-id="message-28"]').getByRole("button", { name: "Copy message" }).boundingBox();
-          assert.ok(previousCopy && previousCopy.y + previousCopy.height <= b.y, "touch targets must not overlap neighboring rows");
+          if (touch) {
+            assert.equal(await reaction.evaluate((el) => getComputedStyle(el).borderTopWidth), "1px", "reaction chrome is unchanged");
+            const previousCopy = await reactedCopy.boundingBox();
+            assert.ok(previousCopy && previousCopy.y + previousCopy.height <= b.y, "touch targets must not overlap neighboring rows");
+          } else {
+            const bar = await actions(row).boundingBox();
+            const rowBox = await row.boundingBox();
+            assert.ok(bar.y < rowBox.y && bar.y + bar.height > rowBox.y && bar.x + bar.width <= rowBox.x + rowBox.width, "the toolbar straddles the message's top edge");
+          }
           if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, `${view}-${width}-idle.png`) });
-          await copy.click();
+          await clickCopy();
           await page.waitForFunction(() => document.querySelector('[data-message-id="message-29"] [role="status"]')?.textContent === "Message copied");
           assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source);
-          assert.equal(await copy.getAttribute("title"), "Copied!");
+          assert.equal(await copy.evaluate(label), "Copied!");
           if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, `${view}-${width}.png`) });
-          await page.waitForFunction(() => document.querySelector('[data-message-id="message-29"] [aria-label="Copy message"]')?.getAttribute("title") === "Copy message");
+          await page.waitForFunction((name) => {
+            const el = document.querySelector(`[data-message-id="message-29"] [aria-label="${name}"]`);
+            return (el?.getAttribute("data-tooltip") ?? el?.getAttribute("title")) === name;
+          }, copyName);
 
           // Keyboard activation also copies the right row when reactions exist.
-          const reactedRow = page.locator('[data-message-id="message-28"]');
-          const reactedCopy = reactedRow.getByRole("button", { name: "Copy message" });
-          await reactedRow.getByRole("button", { name: "Add reaction" }).focus();
-          await page.keyboard.press("Tab");
-          assert.ok(await reactedCopy.evaluate((el) => document.activeElement === el), "copy follows reactions in keyboard order");
-          const visual = reactedCopy.locator("[data-copy-message-visual]");
-          assert.ok(await visual.evaluate((el) => el.getBoundingClientRect().width <= 28));
-          assert.notEqual(await visual.evaluate((el) => getComputedStyle(el).boxShadow), "none", "keyboard focus must stay visible");
+          if (touch) {
+            await reactedRow.getByRole("button", { name: "Add reaction" }).focus();
+            await page.keyboard.press("Tab");
+            assert.ok(await reactedCopy.evaluate((el) => document.activeElement === el), "copy follows reactions in keyboard order");
+            const visual = reactedCopy.locator("[data-copy-message-visual]");
+            assert.ok(await visual.evaluate((el) => el.getBoundingClientRect().width <= 28));
+            assert.notEqual(await visual.evaluate((el) => getComputedStyle(el).boxShadow), "none", "keyboard focus must stay visible");
+          } else {
+            // The toolbar is one Tab stop after the reactions; arrow keys reach Copy text.
+            await page.mouse.move(0, 0);
+            await reactedRow.locator("[data-reaction-add]").focus();
+            await page.keyboard.press("Tab");
+            assert.ok(await actions(reactedRow).evaluate((el) => el.contains(document.activeElement)), "Tab enters the toolbar");
+            assert.equal(await actions(reactedRow).getAttribute("data-visible"), "true", "keyboard focus shows the toolbar");
+            await page.keyboard.press("End");
+            await page.keyboard.press("ArrowLeft");
+            assert.ok(await reactedCopy.evaluate((el) => document.activeElement === el), "arrow keys move inside the toolbar");
+            assert.notEqual(await reactedCopy.evaluate((el) => getComputedStyle(el).boxShadow), "none", "keyboard focus must stay visible");
+          }
           await page.keyboard.press("Enter");
           await page.waitForFunction(() => document.querySelector('[data-message-id="message-28"] [role="status"]')?.textContent === "Message copied");
           assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Message 28: Some previous conversation history.");
@@ -88,9 +130,10 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
             window.originalClipboardWriteText = navigator.clipboard.writeText;
             navigator.clipboard.writeText = async () => { throw new Error("Permission denied"); };
           });
-          await copy.click();
+          await clickCopy();
           const alert = row.getByRole("alert");
           await alert.waitFor();
+          assert.equal(await alert.textContent(), "Could not copy message. Try again.");
           // Bottom-following scroll is applied by a ResizeObserver before the
           // next paint; measure the first painted frame, not the commit.
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -101,7 +144,7 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
             navigator.clipboard.writeText = window.originalClipboardWriteText;
             delete window.originalClipboardWriteText;
           });
-          await copy.click();
+          await clickCopy();
           await page.waitForFunction(() => document.querySelector('[data-message-id="message-29"] [role="status"]')?.textContent === "Message copied");
           assert.equal(await alert.count(), 0);
           assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source);
