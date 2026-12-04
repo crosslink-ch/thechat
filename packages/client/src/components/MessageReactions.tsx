@@ -59,7 +59,7 @@ export function MessageReactions({
         <button
           key={reaction.emoji}
           type="button"
-          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[0.857rem] font-medium tabular-nums transition-colors duration-150 disabled:cursor-wait disabled:opacity-60 ${
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[0.857rem] font-medium tabular-nums transition-colors duration-150 disabled:cursor-wait disabled:opacity-60 aria-disabled:cursor-wait aria-disabled:opacity-60 ${
             reaction.reactedByMe
               ? "border-accent bg-accent/15 text-text hover:bg-accent/25"
               : "border-border bg-raised text-text-muted hover:border-border-strong hover:bg-hover hover:text-text"
@@ -67,7 +67,10 @@ export function MessageReactions({
           aria-label={`${reaction.emoji} ${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`}
           aria-pressed={reaction.reactedByMe}
           title={`${formatNames(reaction.userNames)} reacted with ${reaction.emoji}`}
-          disabled={pending !== null || !canReact}
+          // While a change is saved the chip stays focusable: disabling it
+          // would drop the keyboard focus. The controller ignores the click.
+          disabled={!canReact}
+          aria-disabled={pending !== null || undefined}
           onClick={() => controller.set(reaction.emoji, !reaction.reactedByMe)}
         >
           <EmojiImage emoji={reaction.emoji} size={16} />
