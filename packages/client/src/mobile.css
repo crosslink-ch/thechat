@@ -111,7 +111,8 @@
     min-width: 44px;
     min-height: 44px;
   }
-  .app-sidebar [aria-label^="Manage #"] {
+  /* No hover on touch: the channel menu button is always shown. */
+  .app-sidebar [data-channel-menu] {
     opacity: 1;
   }
   .app-sidebar [data-channel-id] {

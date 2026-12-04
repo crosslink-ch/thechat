@@ -331,6 +331,7 @@ export function Sidebar() {
                 menuOpen ? "bg-hover text-text opacity-100" : "opacity-0 group-hover:opacity-100"
               }`}
               aria-label={`Manage ${channelDisplayName(ch)}`}
+              data-channel-menu
             >
               <Ellipsis size={16} aria-hidden="true" />
             </button>
