@@ -1,4 +1,7 @@
-import type { MessageReactionSummary } from "@thechat/shared";
+import {
+  MAX_REACTION_EMOJIS_PER_MESSAGE,
+  type MessageReactionSummary,
+} from "@thechat/shared";
 import { and, asc, count, countDistinct, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -17,7 +20,6 @@ type ReactionReadExecutor = typeof db | DbTransaction;
 
 const reactionLog = log.child({ component: "message-reactions" });
 const MAX_REACTIONS_PER_USER_PER_MESSAGE = 20;
-const MAX_REACTION_EMOJIS_PER_MESSAGE = 20;
 const REACTION_EMOJI_COMPONENT = String.raw`(?:\p{Emoji_Modifier_Base}\uFE0F?\p{Emoji_Modifier}|\p{Extended_Pictographic}\uFE0F?)`;
 const REACTION_EMOJI_SEQUENCE = new RegExp(
   String.raw`^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|${REACTION_EMOJI_COMPONENT}(?:\u200D${REACTION_EMOJI_COMPONENT})*|\u{1F3F4}[\u{E0061}-\u{E007A}]+\u{E007F})$`,
@@ -211,7 +213,7 @@ export async function setMessageReaction(
   return result;
 }
 
-function normalizeReactionEmoji(value: string) {
+export function normalizeReactionEmoji(value: string) {
   const normalized = value
     .normalize("NFC")
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")

@@ -111,6 +111,10 @@
     min-width: 44px;
     min-height: 44px;
   }
+  /* The emoji picker's ten category tabs share its width; they keep 44 px of height. */
+  [data-emoji-picker] [data-emoji-category] {
+    min-width: 0;
+  }
   .app-sidebar [aria-label^="Manage #"] {
     opacity: 1;
   }

@@ -14,6 +14,7 @@ import type {
 import { api } from "../lib/api";
 import { authHeaders, edenErrorMessage } from "../lib/eden";
 import { isAuthenticated } from "../lib/auth-identity";
+import { recordRecentReaction } from "../stores/recent-reactions";
 import { cacheRootThreadSummary } from "./useChannelChat";
 import {
   messageRequestBody,
@@ -253,6 +254,7 @@ export function useMessageThread({
       if (error || !data || !("reactions" in data)) {
         throw new Error(edenErrorMessage(error, "Failed to update reaction"));
       }
+      if (active) recordRecentReaction(emoji);
       void queryClient.invalidateQueries({ queryKey: ["message-thread", conversationId] });
       void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
     },

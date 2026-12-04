@@ -434,6 +434,9 @@ export interface MessageReactionSummary {
   userNames: string[];
 }
 
+/** How many different emojis one message can carry. */
+export const MAX_REACTION_EMOJIS_PER_MESSAGE = 20;
+
 export type AttachmentStatus =
   | "pending_upload"
   | "processing"

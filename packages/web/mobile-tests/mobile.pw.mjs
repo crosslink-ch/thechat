@@ -133,9 +133,15 @@ test("reaction picker and removal work without hover", async ({ page }, info) =>
   await expect(add).toHaveCSS("opacity", "1");
   await touch(add);
   await add.tap();
-  await touch(page.getByRole("menuitem", { name: "React with 👍" }));
+  const picker = page.getByRole("dialog", { name: "Choose a reaction" });
+  await within(picker, 320, 640);
+  // Phones keep the keyboard down until the search field is tapped.
+  await expect(picker.getByRole("textbox", { name: "Search emoji" })).not.toBeFocused();
+  const thumbsUp = picker.getByRole("button", { name: "thumbs up sign" }).first();
+  await touch(thumbsUp);
   await screenshot(page, info, "320-reactions");
-  await page.getByRole("menuitem", { name: "React with 👍" }).tap();
+  await thumbsUp.tap();
+  await expect(picker).toHaveCount(0);
   const reaction = page.getByRole("button", { name: "👍 1 reaction" });
   await expect(reaction).toHaveAttribute("aria-pressed", "true");
   await reaction.tap();
