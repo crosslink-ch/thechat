@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { apiURL, webURL, webHeaders, seedWorkspace, login, call, openNavigation, assertContained, identity, clearCredentialFields } from './fixtures';
+import { apiURL, assertContained, call, clearCredentialFields, holdMessage, identity, login, openNavigation, seedWorkspace, webHeaders, webURL } from './fixtures';
 test.afterEach(async ({ page }) => clearCredentialFields(page));
 
 test('desktop bearer compatibility and isolated membership fixtures', async ({ request }, info) => {
@@ -32,8 +32,14 @@ test('channels, DMs, real-time delivery, attachments and short phone viewport', 
     await page.getByTitle('Send message', { exact: true }).click();
     await expect(peer.getByText(content, { exact: true })).toBeVisible();
     const sent = page.locator('[data-message-id]').filter({ hasText: content });
-    if (info.project.name === 'chromium-desktop') await sent.hover();
-    await sent.getByRole('button', { name: 'Add reaction', exact: true }).first().click();
+    if (info.project.name === 'chromium-desktop') {
+      await sent.hover();
+      await sent.getByRole('button', { name: 'Add reaction', exact: true }).first().click();
+    } else {
+      // Phones: hold the message, then the smiley in its action sheet.
+      await holdMessage(page, sent, info.project.name);
+      await page.getByRole('dialog', { name: 'Message actions' }).getByRole('button', { name: 'Add reaction', exact: true }).click();
+    }
     await page.getByRole('dialog', { name: 'Choose a reaction' }).getByRole('button', { name: 'thumbs up sign' }).first().click();
     await expect.poll(async () => {
       const messages = await call(request, 'GET', `/messages/${f.channel.id}`, undefined, f.a.accessToken);

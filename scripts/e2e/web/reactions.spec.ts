@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { call, clearCredentialFields, login, seedWorkspace, webURL } from './fixtures';
+import { call, clearCredentialFields, holdMessage, login, seedWorkspace, webURL } from './fixtures';
 
 test.afterEach(async ({ page }) => clearCredentialFields(page));
 
@@ -37,11 +37,16 @@ test('react with any emoji from the picker: search, skin tone, realtime, recents
     await expect(peerRow).toBeVisible();
 
     const picker = page.getByRole('dialog', { name: 'Choose a reaction' });
-    // Desktop: from the hover toolbar. Phones: the button under the message.
+    // Desktop: from the hover toolbar. Phones: hold the message, then the
+    // smiley in its action sheet.
     const openPicker = async () => {
-      if (desktop) await row.hover();
-      const actions = desktop ? row.getByRole('toolbar', { name: 'Message actions' }) : row;
-      await actions.getByRole('button', { name: 'Add reaction', exact: true }).click();
+      if (desktop) {
+        await row.hover();
+        await row.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Add reaction', exact: true }).click();
+      } else {
+        await holdMessage(page, row, info.project.name);
+        await page.getByRole('dialog', { name: 'Message actions' }).getByRole('button', { name: 'Add reaction', exact: true }).click();
+      }
       await expect(picker).toBeVisible();
     };
     const searchFor = async (query: string) => {

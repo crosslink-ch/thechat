@@ -6,11 +6,10 @@ import {
   recordRecentReaction,
   useRecentReactionsStore,
 } from "../stores/recent-reactions";
-import { useMessageReactions } from "../hooks/useMessageReactions";
-import { MessageReactions as Reactions } from "./MessageReactions";
+import { SharedChatMessage } from "./SharedChatMessage";
 
-// The chips and buttons under a message on touch devices, with the reaction
-// state SharedChatMessage gives them.
+// A message on a touch device (jsdom has no hover), with the reaction state
+// the chat hooks give it. The picker opens from the message's action sheet.
 function MessageReactions({
   reactions,
   onSetReaction,
@@ -18,7 +17,25 @@ function MessageReactions({
   reactions: MessageReactionSummary[];
   onSetReaction: (emoji: string, active: boolean) => Promise<void>;
 }) {
-  return <Reactions controller={useMessageReactions(reactions, onSetReaction)} />;
+  return (
+    <SharedChatMessage
+      message={{
+        id: "reacted-message",
+        conversationId: "channel-1",
+        senderId: "sender-1",
+        senderName: "Alice",
+        senderType: "human",
+        content: "Ship it?",
+        createdAt: "2026-12-04T08:00:00.000Z",
+        threadId: null,
+        reactions,
+      }}
+      merged={false}
+      onSetReaction={(_messageId, emoji, active) => onSetReaction(emoji, active)}
+    >
+      Ship it?
+    </SharedChatMessage>
+  );
 }
 
 beforeAll(() => {
@@ -43,7 +60,9 @@ beforeEach(() => {
 
 // Label queries: role queries over the picker's few hundred buttons are slow in jsdom.
 function openPicker() {
-  fireEvent.click(screen.getByRole("button", { name: "Add reaction" }));
+  fireEvent.click(screen.getByRole("button", { name: "Message actions" }));
+  const sheet = screen.getByRole("dialog", { name: "Message actions" });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Add reaction" }));
   return screen.getByRole("dialog", { name: "Choose a reaction" });
 }
 

@@ -1,25 +1,25 @@
 import { useState } from "react";
-import { MessageSquareText, SmilePlus } from "lucide-react";
+import { SmilePlus } from "lucide-react";
 import type { MessageReactionsController } from "../hooks/useMessageReactions";
 import { EmojiImage } from "./EmojiImage";
 import { EmojiPickerPopover } from "./EmojiPicker";
-import { CopyMessageButton } from "./CopyMessageButton";
 
 interface MessageReactionsProps {
   controller: MessageReactionsController;
   /**
-   * Hover devices: the message actions live in the hover toolbar, so only a
-   * small add button joins the chips, and only while the message is active.
+   * Hover devices: the add button next to the chips opens the picker in a
+   * popover, and shows only while the message is active.
    */
   toolbar?: boolean;
   /** The message's hover toolbar is shown. */
   active?: boolean;
-  copyText?: string;
-  /** Shows a "Reply in thread" action (touch devices). */
-  onReplyInThread?: () => void;
+  /**
+   * Touch devices: the add button next to the chips opens the picker in the
+   * message's action sheet.
+   */
+  onAddReaction?: () => void;
   /** A failed message action (copying), shown under the message. */
   actionError?: string | null;
-  onActionError?: (error: string | null) => void;
   onPickerOpenChange?: (open: boolean) => void;
 }
 
@@ -30,18 +30,17 @@ export function MessageReactions({
   controller,
   toolbar = false,
   active = false,
-  copyText,
-  onReplyInThread,
+  onAddReaction,
   actionError = null,
-  onActionError,
   onPickerOpenChange,
 }: MessageReactionsProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const { reactions, mine, canReact, pending, error } = controller;
   const hasReactions = reactions.length > 0;
   const reservesSpace = hasReactions || error !== null || actionError !== null;
-  // With the hover toolbar a message without reactions shows nothing here.
-  if (toolbar && !reservesSpace) return null;
+  // The actions live in the toolbar or the action sheet: a message without
+  // reactions shows nothing here.
+  if (!reservesSpace) return null;
 
   const openPicker = (open: boolean) => {
     setPickerOpen(open);
@@ -51,9 +50,7 @@ export function MessageReactions({
   return (
     <div
       data-message-reactions
-      className={
-        reservesSpace ? "mt-1 flex min-h-7 flex-wrap items-center gap-1" : "h-0"
-      }
+      className="mt-1 flex min-h-7 flex-wrap items-center gap-1"
     >
       {reactions.map((reaction) => (
         <button
@@ -78,67 +75,40 @@ export function MessageReactions({
         </button>
       ))}
 
-      {toolbar ? (
-        canReact && hasReactions && (
-          <EmojiPickerPopover
-            modal
-            open={pickerOpen}
-            onOpenChange={openPicker}
-            align="start"
-            selected={mine}
-            onPick={controller.pick}
-          >
-            <button
-              type="button"
-              data-reaction-add
-              className={`${chipAddClass} h-7 rounded-full bg-raised px-2 ${
-                active || pickerOpen ? "opacity-100" : "opacity-0 focus-visible:opacity-100"
-              }`}
-              aria-label="Add reaction"
-              title="Add reaction"
-            >
-              <SmilePlus size={15} aria-hidden="true" />
-            </button>
-          </EmojiPickerPopover>
-        )
-      ) : (
-        <div
-          data-message-actions
-          className={`inline-flex items-center gap-1 ${hasReactions ? "" : "absolute right-3 top-2 opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"}`}
+      {canReact && hasReactions && (toolbar ? (
+        <EmojiPickerPopover
+          modal
+          open={pickerOpen}
+          onOpenChange={openPicker}
+          align="start"
+          selected={mine}
+          onPick={controller.pick}
         >
-          {canReact && (
-            <EmojiPickerPopover
-              open={pickerOpen}
-              onOpenChange={openPicker}
-              align={hasReactions ? "start" : "end"}
-              selected={mine}
-              onPick={controller.pick}
-            >
-              <button
-                type="button"
-                className={`${chipAddClass} size-7 rounded-full bg-transparent`}
-                aria-label="Add reaction"
-                title="Add reaction"
-              >
-                <SmilePlus size={16} aria-hidden="true" />
-              </button>
-            </EmojiPickerPopover>
-          )}
-          {onReplyInThread && (
-            <button
-              type="button"
-              data-reply-in-thread
-              className={`${chipAddClass} size-7 rounded-full bg-transparent`}
-              aria-label="Reply in thread"
-              title="Reply in thread"
-              onClick={onReplyInThread}
-            >
-              <MessageSquareText size={15} aria-hidden="true" />
-            </button>
-          )}
-          {copyText && <CopyMessageButton text={copyText} onError={(e) => onActionError?.(e)} />}
-        </div>
-      )}
+          <button
+            type="button"
+            data-reaction-add
+            className={`${chipAddClass} h-7 rounded-full bg-raised px-2 ${
+              active || pickerOpen ? "opacity-100" : "opacity-0 focus-visible:opacity-100"
+            }`}
+            aria-label="Add reaction"
+            title="Add reaction"
+          >
+            <SmilePlus size={15} aria-hidden="true" />
+          </button>
+        </EmojiPickerPopover>
+      ) : (
+        onAddReaction && (
+          <button
+            type="button"
+            data-reaction-add
+            className={`${chipAddClass} h-7 rounded-full bg-raised px-2`}
+            aria-label="Add reaction"
+            onClick={onAddReaction}
+          >
+            <SmilePlus size={15} aria-hidden="true" />
+          </button>
+        )
+      ))}
 
       {actionError && (
         <span role="alert" className="basis-full text-[0.786rem] text-error-bright">

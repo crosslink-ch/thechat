@@ -41,6 +41,7 @@ function Fixture() {
   const [sent,setSent] = useState('');
   const [interaction,setInteraction] = useState('');
   const [reactions,setReactions] = useState([]);
+  const [openedThread,setOpenedThread] = useState('');
   // Local answerer: records the answer and stores the row as answered, as the API would.
   const answerer = useMemo(() => ({local:true, answer: async (requestId, answer) => {
     const request = useBotRequestsStore.getState().byId[requestId];
@@ -58,11 +59,12 @@ function Fixture() {
           <div className="fixture-messages min-h-0 flex-1 overflow-y-auto">
             <button onClick={openWorkspaceModal}>Open workspace dialog</button>
             <p data-testid="thread-selection">{thread ?? 'General'}</p>
-            <SharedChatMessage message={{id:'fixture-message', senderId:'fixture-user', senderName:'Long sender name '.repeat(5),senderType:'human',content,createdAt:'2026-09-07T08:00:00Z',reactions}} onSetReaction={(_id,emoji,active)=>setReactions(active?[{emoji,count:1,reactedByMe:true,userNames:['Mobile tester']}]:[])}><Markdown content={content}/></SharedChatMessage>
+            <SharedChatMessage message={{id:'fixture-message', senderId:'fixture-user', senderName:'Long sender name '.repeat(5),senderType:'human',content,createdAt:'2026-09-07T08:00:00Z',reactions}} onSetReaction={(_id,emoji,active)=>setReactions(active?[{emoji,count:1,reactedByMe:true,userNames:['Mobile tester']}]:[])} onOpenThread={id=>setOpenedThread(id)}><Markdown content={content}/></SharedChatMessage>
             <HermesProgressInline invocations={[{invocation,events:[]}]}/>
             <RequestArea/>
             <output data-testid="interaction">{interaction}</output>
             <output data-testid="sent">{sent}</output>
+            <output data-testid="opened-thread">{openedThread}</output>
           </div>
           <InputBar convId={undefined} draftKey="fixture" onSend={message=>{setSent(messageText(message));return true;}} onStop={()=>{}}/>
         </div>

@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import type { ChatMessage } from "@thechat/shared";
 import { ChannelChatView } from "@thechat/client/components/ChannelChatView";
 import { HermesDmChatView } from "@thechat/client/components/HermesDmChatView";
+import { Toaster } from "@thechat/client/components/Toast";
 import "./chat.css";
 
 // Real chat/composer components and CSS, with local synthetic history only.
@@ -42,5 +43,6 @@ createRoot(document.getElementById("root")!).render(
     ) : (
       <ChannelChatView {...props} />
     )}
+    <Toaster />
   </div>,
 );

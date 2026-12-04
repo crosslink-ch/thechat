@@ -30,6 +30,7 @@ import type { VaultUnlockCallback } from "./HermesVaultUnlock";
 import type { SecureInputCallback } from "./HermesSecureInput";
 import type { HermesSlashCommand } from "../lib/hermes-slash-commands";
 import { MessageSendError } from "./MessageSendError";
+import { MessageGestureHint } from "./MessageGestureHint";
 import { ArrowDown } from "lucide-react";
 import { buttonClass } from "./ui";
 import {
@@ -511,6 +512,7 @@ export function HermesDmChatView({
           </button>
         )}
       </div>
+      {!loading && messages.length > 0 && <MessageGestureHint />}
       <MessageSendError error={sendError} />
       <InputBar
         key={composerKey}

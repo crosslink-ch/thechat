@@ -9,6 +9,7 @@ import { useOlderHistoryScroll } from "../hooks/useOlderHistoryScroll";
 import { useMessageJump, type MessageJumpRequest } from "../hooks/useMessageJump";
 import { useScrollStability } from "../hooks/useScrollStability";
 import { MessageSendError } from "./MessageSendError";
+import { MessageGestureHint } from "./MessageGestureHint";
 import { HermesProgressInline } from "./HermesProgressInline";
 import type { ActiveHermesInvocationProgress } from "../lib/hermes-progress";
 import type { SecureInputCallback } from "./HermesSecureInput";
@@ -270,6 +271,7 @@ export function ChannelChatView({
           </button>
         )}
       </div>
+      {!loading && messages.length > 0 && <MessageGestureHint swipeForThread={Boolean(onOpenThread)} />}
       <MessageSendError error={sendError} />
       {readOnlyNotice ?? (
         <InputBar

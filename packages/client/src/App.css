@@ -93,6 +93,8 @@
   --animate-dialog-in: dialogIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   --animate-dialog-out: dialogOut 0.15s ease-in forwards;
   --animate-menu-in: menuIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-in: sheetIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-out: sheetOut 0.18s ease-in forwards;
 }
 
 @layer base {
@@ -160,6 +162,15 @@
   to { opacity: 0; transform: translateY(6px); }
 }
 
+/* Bottom sheets: `transform`, which composes with the `translate` that places them. */
+@keyframes sheetIn {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+@keyframes sheetOut {
+  from { transform: none; }
+  to { transform: translateY(100%); }
+}
 @keyframes menuIn {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
