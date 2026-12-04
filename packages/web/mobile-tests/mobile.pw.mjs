@@ -20,8 +20,10 @@ async function within(locator, width, height) {
 }
 async function touch(locator) {
   const r = await locator.boundingBox();
-  expect(r.width).toBeGreaterThanOrEqual(44);
-  expect(r.height).toBeGreaterThanOrEqual(44);
+  // At a fractional position (a sheet placed by percentage) a 44 px box can
+  // measure 43.99997 px.
+  expect(r.width).toBeGreaterThanOrEqual(43.99);
+  expect(r.height).toBeGreaterThanOrEqual(43.99);
 }
 async function screenshot(page, info, name) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
