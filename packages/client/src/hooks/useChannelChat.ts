@@ -17,6 +17,7 @@ import type {
 import { api } from "../lib/api";
 import { sessionGeneration } from "../lib/session-boundary";
 import { useAuthStore } from "../stores/auth";
+import { recordRecentReaction } from "../stores/recent-reactions";
 import { authHeaders, edenErrorMessage, edenErrorStatus } from "../lib/eden";
 import { wsEvents, type WsEvents } from "../lib/ws-events";
 import {
@@ -755,6 +756,7 @@ export function useChannelChat({
           data.messageId,
           data.reactions,
         );
+        if (active) recordRecentReaction(emoji);
       } catch (caught) {
         rollback();
         void queryClient.invalidateQueries({

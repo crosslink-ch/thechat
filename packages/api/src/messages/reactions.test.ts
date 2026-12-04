@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { authRoutes } from "../auth";
@@ -8,6 +10,7 @@ import { db } from "../db";
 import { users, workspaces } from "../db/schema";
 import { inviteRoutes } from "../invites";
 import { messageRoutes } from "../messages";
+import { normalizeReactionEmoji } from "../services/message-reactions";
 import {
   closeRealtimeBusForTests,
   LocalRealtimeBus,
@@ -434,5 +437,43 @@ describe("Message reactions", () => {
       );
       expect(reacted.status).toBe(200);
     }
+  });
+
+  test("accepts every emoji the picker offers, in every skin tone", () => {
+    // The client's picker offers emoji-datasource without obsolete entries and
+    // bare components; this checks all of those plus every skin variation,
+    // including mixed tones, against the validation the API runs on Bun.
+    const emojiData = JSON.parse(
+      readFileSync(
+        createRequire(import.meta.url).resolve("emoji-datasource/emoji.json"),
+        "utf8",
+      ),
+    ) as {
+      unified: string;
+      category: string;
+      obsoleted_by?: string;
+      skin_variations?: Record<string, { unified: string }>;
+    }[];
+    const toEmoji = (unified: string) =>
+      String.fromCodePoint(...unified.split("-").map((hex) => parseInt(hex, 16)));
+    const offered = emojiData
+      .filter((entry) => !entry.obsoleted_by && entry.category !== "Component")
+      .flatMap((entry) => [
+        entry.unified,
+        ...Object.values(entry.skin_variations ?? {}).map((skin) => skin.unified),
+      ])
+      .map(toEmoji);
+
+    const rejected = offered.filter((emoji) => {
+      try {
+        // Stored unchanged, so the client can match its own reaction.
+        return normalizeReactionEmoji(emoji) !== emoji;
+      } catch {
+        return true;
+      }
+    });
+
+    expect(offered.length).toBeGreaterThan(3500);
+    expect(rejected).toEqual([]);
   });
 });

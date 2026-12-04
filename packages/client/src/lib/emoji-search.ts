@@ -7,36 +7,154 @@ export interface EmojiEntry {
   /** The first short name, e.g. "smile". */
   shortName: string;
   shortNames: string[];
+  /** The lower-case Unicode name, e.g. "thumbs up sign". */
+  name: string;
+  /** The five skin tone versions, light to dark, for emojis that have them. */
+  skins?: readonly string[];
 }
 
 interface EmojiDataEntry {
   unified: string;
+  name: string;
   short_name: string;
   short_names: string[];
+  category: string;
   sort_order: number;
   obsoleted_by?: string;
+  skin_variations?: Record<string, { unified: string }>;
 }
+
+/** Skin tone choices: 0 is the default (yellow), 1 to 5 are light to dark. */
+export const SKIN_TONES = [
+  "Default",
+  "Light",
+  "Medium-light",
+  "Medium",
+  "Medium-dark",
+  "Dark",
+] as const;
+export type SkinTone = 0 | 1 | 2 | 3 | 4 | 5;
+const SKIN_TONE_CODES = ["1F3FB", "1F3FC", "1F3FD", "1F3FE", "1F3FF"];
+
+/**
+ * Picker categories, in the order Slack shows them. "Component" (the bare
+ * skin tone swatches and hair parts) is not offered on its own.
+ */
+const PICKER_CATEGORIES = [
+  "Smileys & Emotion",
+  "People & Body",
+  "Animals & Nature",
+  "Food & Drink",
+  "Activities",
+  "Travel & Places",
+  "Objects",
+  "Symbols",
+  "Flags",
+] as const;
+export type EmojiCategoryName = (typeof PICKER_CATEGORIES)[number];
 
 const toEmoji = (unified: string) =>
   String.fromCodePoint(...unified.split("-").map((hex) => parseInt(hex, 16)));
 
-const ENTRIES: EmojiEntry[] = (emojiData as EmojiDataEntry[])
+function skinsOf(entry: EmojiDataEntry) {
+  const variations = entry.skin_variations;
+  if (!variations) return undefined;
+  // Two-person emojis key "both people in this tone" as "1F3FB-1F3FB".
+  const skins = SKIN_TONE_CODES.map(
+    (code) => variations[code] ?? variations[`${code}-${code}`],
+  );
+  return skins.every(Boolean)
+    ? skins.map((variation) => toEmoji(variation!.unified))
+    : undefined;
+}
+
+const SOURCE = (emojiData as EmojiDataEntry[])
   .filter((entry) => !entry.obsoleted_by)
-  .sort((a, b) => a.sort_order - b.sort_order)
-  .map((entry) => ({
-    emoji: toEmoji(entry.unified),
-    shortName: entry.short_name,
-    shortNames: entry.short_names,
-  }));
+  .sort((a, b) => a.sort_order - b.sort_order);
+
+const ENTRIES: EmojiEntry[] = SOURCE.map((entry) => ({
+  emoji: toEmoji(entry.unified),
+  shortName: entry.short_name,
+  shortNames: entry.short_names,
+  name: entry.name.toLowerCase(),
+  skins: skinsOf(entry),
+}));
+
+/** Every emoji the picker offers, by category. */
+export const EMOJI_CATEGORIES: readonly {
+  name: EmojiCategoryName;
+  entries: readonly EmojiEntry[];
+}[] = PICKER_CATEGORIES.map((name) => ({
+  name,
+  entries: ENTRIES.filter((_, index) => SOURCE[index]!.category === name),
+}));
+
+const PICKER_ENTRIES = EMOJI_CATEGORIES.flatMap((category) => category.entries);
+export const PICKER_EMOJI_COUNT = PICKER_ENTRIES.length;
 
 const BY_NAME = new Map<string, EmojiEntry>();
 for (const entry of ENTRIES) {
   for (const name of entry.shortNames) if (!BY_NAME.has(name)) BY_NAME.set(name, entry);
 }
 
+const BY_EMOJI = new Map<string, { entry: EmojiEntry; tone: SkinTone }>();
+for (const entry of ENTRIES) {
+  BY_EMOJI.set(entry.emoji, { entry, tone: 0 });
+  entry.skins?.forEach((skin, index) =>
+    BY_EMOJI.set(skin, { entry, tone: (index + 1) as SkinTone }),
+  );
+}
+
 /** The emoji for an exact short name ("smile" -> 😄), if any. */
 export function emojiForShortName(name: string): EmojiEntry | undefined {
   return BY_NAME.get(name.toLowerCase());
+}
+
+/** The entry and skin tone of an emoji character: 👍🏽 is +1 in tone 3. */
+export function lookupEmoji(emoji: string) {
+  return BY_EMOJI.get(emoji);
+}
+
+/** A name for screen readers: "thumbs up sign, medium skin tone". */
+export function describeEmoji(emoji: string) {
+  const found = BY_EMOJI.get(emoji);
+  if (!found) return emoji;
+  return found.tone
+    ? `${found.entry.name}, ${SKIN_TONES[found.tone].toLowerCase()} skin tone`
+    : found.entry.name;
+}
+
+/** The emoji in the chosen skin tone, when it has skin tones. */
+export function withSkinTone(entry: EmojiEntry, tone: SkinTone) {
+  return tone && entry.skins ? entry.skins[tone - 1]! : entry.emoji;
+}
+
+function rank(entry: EmojiEntry, query: string, matchNames: boolean) {
+  let best = Infinity;
+  for (const name of entry.shortNames) {
+    if (name === query) best = Math.min(best, 0);
+    else if (name.startsWith(query)) best = Math.min(best, 1);
+    else if (name.split("_").some((word) => word.startsWith(query))) best = Math.min(best, 2);
+    else if (name.includes(query)) best = Math.min(best, 3);
+  }
+  // "party" also finds 🎉 by its Unicode name, "party popper".
+  if (best === Infinity && matchNames && ` ${entry.name}`.includes(` ${query.replace(/_/g, " ")}`)) {
+    best = 4;
+  }
+  return best;
+}
+
+function search(entries: readonly EmojiEntry[], query: string, limit: number, matchNames: boolean) {
+  if (!query) return [];
+  const scored: { entry: EmojiEntry; rank: number; order: number }[] = [];
+  entries.forEach((entry, order) => {
+    const value = rank(entry, query, matchNames);
+    if (value !== Infinity) scored.push({ entry, rank: value, order });
+  });
+  return scored
+    .sort((a, b) => a.rank - b.rank || a.order - b.order)
+    .slice(0, limit)
+    .map((item) => item.entry);
 }
 
 /**
@@ -45,21 +163,19 @@ export function emojiForShortName(name: string): EmojiEntry | undefined {
  * then any name containing it. Ties keep emoji-datasource's sort order.
  */
 export function searchEmoji(query: string, limit = 8): EmojiEntry[] {
-  const q = query.toLowerCase();
-  if (!q) return [];
-  const scored: { entry: EmojiEntry; rank: number; order: number }[] = [];
-  ENTRIES.forEach((entry, order) => {
-    let rank = Infinity;
-    for (const name of entry.shortNames) {
-      if (name === q) rank = Math.min(rank, 0);
-      else if (name.startsWith(q)) rank = Math.min(rank, 1);
-      else if (name.split("_").some((word) => word.startsWith(q))) rank = Math.min(rank, 2);
-      else if (name.includes(q)) rank = Math.min(rank, 3);
-    }
-    if (rank !== Infinity) scored.push({ entry, rank, order });
-  });
-  return scored
-    .sort((a, b) => a.rank - b.rank || a.order - b.order)
-    .slice(0, limit)
-    .map((item) => item.entry);
+  return search(ENTRIES, query.toLowerCase(), limit, false);
+}
+
+/**
+ * The picker's search: the same ranking over the emojis the picker shows,
+ * then emojis with a word of their Unicode name starting with the query.
+ * Accepts ":tada:" and "thumbs up" as well as "tada" and "thumbs_up".
+ */
+export function searchPickerEmoji(query: string, limit: number): EmojiEntry[] {
+  const normalized = query
+    .trim()
+    .toLowerCase()
+    .replace(/^:|:$/g, "")
+    .replace(/\s+/g, "_");
+  return search(PICKER_ENTRIES, normalized, limit, true);
 }

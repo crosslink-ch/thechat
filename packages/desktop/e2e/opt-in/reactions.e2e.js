@@ -94,10 +94,11 @@ describeReactions("Message reactions", function () {
     await addReaction.moveTo();
     await addReaction.click();
 
-    const picker = await $('[role="menu"]');
+    const picker = await $('[role="dialog"][aria-label="Choose a reaction"]');
     await picker.waitForDisplayed({ timeout: 10_000 });
-    expect(await picker.getAttribute("aria-labelledby")).toBeTruthy();
-    const pickerChoice = await $('button[aria-label="React with 🎉"]');
+    const pickerSearch = await picker.$('input[aria-label="Search emoji"]');
+    await pickerSearch.setValue("tada");
+    const pickerChoice = await picker.$('button[aria-label="party popper"]');
     const pickerImage = await pickerChoice.$("[data-emoji-image]");
     await pickerImage.waitForDisplayed({ timeout: 10_000 });
     const pickerSprite = await browser.execute(

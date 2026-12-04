@@ -1,20 +1,12 @@
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import type { MessageReactionSummary } from "@thechat/shared";
-import { useId, useState } from "react";
+import {
+  MAX_REACTION_EMOJIS_PER_MESSAGE,
+  type MessageReactionSummary,
+} from "@thechat/shared";
+import { useState } from "react";
 import { MessageSquareText, SmilePlus } from "lucide-react";
 import { EmojiImage } from "./EmojiImage";
+import { EmojiPickerPopover } from "./EmojiPicker";
 import { CopyMessageButton } from "./CopyMessageButton";
-
-export const DEFAULT_REACTION_EMOJIS = [
-  "👍",
-  "❤️",
-  "😂",
-  "🎉",
-  "😮",
-  "😢",
-  "🙏",
-  "🔥",
-] as const;
 
 interface MessageReactionsProps {
   copyText?: string;
@@ -33,8 +25,11 @@ export function MessageReactions({
   const [pendingEmoji, setPendingEmoji] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const pickerLabelId = useId();
+  const [pickerOpen, setPickerOpen] = useState(false);
   const hasReactions = reactions.length > 0;
+  const myReactions = reactions
+    .filter((reaction) => reaction.reactedByMe)
+    .map((reaction) => reaction.emoji);
   const reservesSpace = hasReactions || error !== null || copyError !== null;
 
   const updateReaction = async (emoji: string, active: boolean) => {
@@ -50,6 +45,22 @@ export function MessageReactions({
     } finally {
       setPendingEmoji(null);
     }
+  };
+
+  // Picking an emoji you already reacted with removes it, as its chip does.
+  const pickReaction = (emoji: string) => {
+    const active = !myReactions.includes(emoji);
+    if (
+      active &&
+      reactions.length >= MAX_REACTION_EMOJIS_PER_MESSAGE &&
+      !reactions.some((reaction) => reaction.emoji === emoji)
+    ) {
+      setError(
+        `A message can have at most ${MAX_REACTION_EMOJIS_PER_MESSAGE} different reactions. Add one of these instead.`,
+      );
+      return;
+    }
+    void updateReaction(emoji, active);
   };
 
   return (
@@ -86,65 +97,22 @@ export function MessageReactions({
         className={`inline-flex items-center gap-1 ${hasReactions ? "" : "absolute right-3 top-2 opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"}`}
       >
         {onSetReaction && (
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-transparent text-text-dimmed transition-colors duration-150 hover:border-border-strong hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-wait disabled:opacity-50 data-[state=open]:border-border-strong data-[state=open]:bg-hover data-[state=open]:text-text"
-                aria-label="Add reaction"
-                title="Add reaction"
-                disabled={pendingEmoji !== null}
-              >
-                <SmilePlus size={16} aria-hidden="true" />
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                side="top"
-                align={hasReactions ? "start" : "end"}
-                sideOffset={6}
-                collisionPadding={12}
-                aria-labelledby={pickerLabelId}
-                // Frosted menu surface without the list min-width (a snug 4x2
-                // grid) and without the scale-in motion, so touch targets
-                // measure a full 44px as soon as the picker opens.
-                className="z-50 grid grid-cols-4 gap-1 rounded-xl border border-border bg-surface/95 p-1.5 shadow-card backdrop-blur-2xl backdrop-saturate-150 animate-fade-in"
-              >
-                <DropdownMenu.Label id={pickerLabelId} className="sr-only">
-                  Choose a reaction
-                </DropdownMenu.Label>
-                {DEFAULT_REACTION_EMOJIS.map((emoji) => {
-                  const active = reactions.some(
-                    (reaction) =>
-                      reaction.emoji === emoji && reaction.reactedByMe,
-                  );
-                  return (
-                    <DropdownMenu.Item
-                      key={emoji}
-                      asChild
-                      onSelect={() => {
-                        void updateReaction(emoji, !active);
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className={`flex size-9 cursor-pointer items-center justify-center rounded-lg border-none outline-none transition-[transform,background-color] duration-100 hover:scale-110 ${
-                          active
-                            ? "bg-accent/15 hover:bg-accent/25 focus:bg-accent/25 data-[highlighted]:bg-accent/25"
-                            : "bg-transparent hover:bg-hover focus:bg-hover data-[highlighted]:bg-hover"
-                        }`}
-                        aria-label={`${active ? "Remove" : "React with"} ${emoji}`}
-                        title={`${active ? "Remove" : "React with"} ${emoji}`}
-                      >
-                        <EmojiImage emoji={emoji} size={22} />
-                      </button>
-                    </DropdownMenu.Item>
-                  );
-                })}
-                <DropdownMenu.Arrow className="fill-surface" />
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
+          <EmojiPickerPopover
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            align={hasReactions ? "start" : "end"}
+            selected={myReactions}
+            onPick={pickReaction}
+          >
+            <button
+              type="button"
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-transparent text-text-dimmed transition-colors duration-150 hover:border-border-strong hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:border-border-strong data-[state=open]:bg-hover data-[state=open]:text-text"
+              aria-label="Add reaction"
+              title="Add reaction"
+            >
+              <SmilePlus size={16} aria-hidden="true" />
+            </button>
+          </EmojiPickerPopover>
         )}
         {onReplyInThread && (
           <button
