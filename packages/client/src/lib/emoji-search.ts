@@ -144,11 +144,14 @@ function rank(entry: EmojiEntry, query: string, matchNames: boolean) {
   return best;
 }
 
-function search(entries: readonly EmojiEntry[], query: string, limit: number, matchNames: boolean) {
-  if (!query) return [];
+function search(
+  entries: readonly EmojiEntry[],
+  limit: number,
+  rankOf: (entry: EmojiEntry) => number,
+) {
   const scored: { entry: EmojiEntry; rank: number; order: number }[] = [];
   entries.forEach((entry, order) => {
-    const value = rank(entry, query, matchNames);
+    const value = rankOf(entry);
     if (value !== Infinity) scored.push({ entry, rank: value, order });
   });
   return scored
@@ -163,19 +166,33 @@ function search(entries: readonly EmojiEntry[], query: string, limit: number, ma
  * then any name containing it. Ties keep emoji-datasource's sort order.
  */
 export function searchEmoji(query: string, limit = 8): EmojiEntry[] {
-  return search(ENTRIES, query.toLowerCase(), limit, false);
+  const normalized = query.toLowerCase();
+  if (!normalized) return [];
+  return search(ENTRIES, limit, (entry) => rank(entry, normalized, false));
 }
 
 /**
  * The picker's search: the same ranking over the emojis the picker shows,
  * then emojis with a word of their Unicode name starting with the query.
  * Accepts ":tada:" and "thumbs up" as well as "tada" and "thumbs_up".
+ *
+ * Several words first match as one name ("thumbs up" is thumbs_up, "smile
+ * cat" is smile_cat). After those come the emojis that every word matches on
+ * its own, in any order ("face smiling"), best matches first.
  */
 export function searchPickerEmoji(query: string, limit: number): EmojiEntry[] {
-  const normalized = query
+  const words = query
     .trim()
     .toLowerCase()
     .replace(/^:|:$/g, "")
-    .replace(/\s+/g, "_");
-  return search(PICKER_ENTRIES, normalized, limit, true);
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return [];
+  const phrase = words.join("_");
+  return search(PICKER_ENTRIES, limit, (entry) => {
+    const asPhrase = rank(entry, phrase, true);
+    if (asPhrase !== Infinity || words.length === 1) return asPhrase;
+    // Ranks 0 to 4 belong to the phrase; each word adds its own rank.
+    return words.reduce((total, word) => total + rank(entry, word, true), 5);
+  });
 }

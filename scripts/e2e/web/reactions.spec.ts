@@ -51,7 +51,9 @@ test('react with any emoji from the picker: search, skin tone, realtime, recents
 
     // An emoji outside the old fixed eight, found by search.
     await openPicker();
-    await expect(picker.getByRole('textbox', { name: 'Search emoji' })).toBeVisible();
+    // With a mouse the search field takes the focus; on phones the keyboard stays down.
+    if (desktop) await expect(picker.getByRole('textbox', { name: 'Search emoji' })).toBeFocused();
+    else await expect(picker.getByRole('textbox', { name: 'Search emoji' })).not.toBeFocused();
     await evidence(page, 'picker', info.project.name);
     const results = await searchFor('rocket');
     await evidence(page, 'picker-search', info.project.name);
@@ -108,4 +110,102 @@ test('react with any emoji from the picker: search, skin tone, realtime, recents
   } finally {
     await peerContext.close();
   }
+});
+
+test('picker keyboard: a category tab leads into that category, and paging keeps the focus in the picker', async ({ page, request }, info) => {
+  test.skip(info.project.name !== 'chromium-desktop', 'Keyboard and mouse path; phones have their own test above');
+  const f = await seedWorkspace(request);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const message = await call(request, 'POST', `/messages/${f.channel.id}`, { content: 'Keyboard picker message' }, f.b.accessToken);
+
+  // A mouse user in a narrow window can type as soon as the picker opens.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await login(page, f.alice);
+  await expect(page).toHaveURL(new RegExp(`/channel/${f.channel.id}`));
+  const row = page.locator(`[data-message-id="${message.id}"]`);
+  const picker = page.getByRole('dialog', { name: 'Choose a reaction' });
+  const search = picker.getByRole('textbox', { name: 'Search emoji' });
+  const openPicker = async () => {
+    await row.hover();
+    await row.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Add reaction', exact: true }).click();
+    await expect(picker).toBeVisible();
+  };
+  await openPicker();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('rocket');
+  await expect(picker.getByRole('region', { name: 'Search results' }).getByRole('button', { name: 'rocket', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPicker();
+  const grid = picker.locator('[data-emoji-grid]');
+  // Where the focus is: the emoji's section, and whether the emoji is in view below its sticky heading.
+  const focused = () => page.evaluate(() => {
+    const cell = document.activeElement as HTMLElement | null;
+    const scroller = cell?.closest('[data-emoji-grid]');
+    if (!cell?.dataset.emoji || !scroller) return { section: null, index: -1, inView: false, tag: cell?.tagName ?? null };
+    const section = cell.closest('section')!;
+    const box = cell.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    const heading = section.querySelector('h3')!.getBoundingClientRect();
+    return {
+      section: section.getAttribute('aria-label'),
+      index: [...section.querySelectorAll('[data-emoji-cell]')].indexOf(cell),
+      inView: box.top >= heading.bottom - 1 && box.bottom <= view.bottom + 1,
+      tag: cell.tagName,
+    };
+  });
+
+  // Paging through the list keeps the focus on an emoji in view, section after section.
+  await page.keyboard.press('ArrowDown');
+  expect(await focused()).toMatchObject({ section: 'Recently used', index: 0, inView: true });
+  const seen = new Set<string>();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('PageDown');
+    const now = await focused();
+    expect(now).toMatchObject({ inView: true });
+    seen.add(now.section!);
+  }
+  expect(seen.size).toBeGreaterThan(1);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('PageUp');
+  expect(await focused()).toMatchObject({ section: 'Recently used', inView: true });
+
+  // Scrolling the list away with the wheel does not drop the focus either.
+  await grid.hover();
+  await page.mouse.wheel(0, 4000);
+  await expect.poll(() => grid.evaluate(element => element.scrollTop)).toBeGreaterThan(3000);
+  expect(await focused()).toMatchObject({ section: 'Recently used' });
+
+  // Enter on the Flags tab, then Tab: the first flag, and the list stays in Flags.
+  const flags = picker.getByRole('button', { name: 'Flags', exact: true });
+  await flags.focus();
+  await page.keyboard.press('Enter');
+  await expect(flags).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('Tab');
+  expect(await focused()).toMatchObject({ section: 'Flags', index: 0, inView: true });
+  await expect(flags).toHaveAttribute('aria-current', 'true');
+
+  // ArrowDown from the search field also lands on the first flag.
+  await search.focus();
+  await page.keyboard.press('ArrowDown');
+  expect(await focused()).toMatchObject({ section: 'Flags', index: 0, inView: true });
+  await expect(flags).toHaveAttribute('aria-current', 'true');
+
+  // The same for a category in the middle: Tab passes the remaining tabs, then
+  // reaches its first emoji. Enter on the emoji reacts with it.
+  const food = picker.getByRole('button', { name: 'Food & Drink', exact: true });
+  await food.focus();
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 10 && await page.evaluate(() => !!document.activeElement?.closest('nav')); i++) {
+    await page.keyboard.press('Tab');
+  }
+  expect(await focused()).toMatchObject({ section: 'Food & Drink', index: 0, inView: true });
+  await expect(food).toHaveAttribute('aria-current', 'true');
+  const first = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.emoji!);
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  await expect(row.getByRole('button', { name: `${first} 1 reaction`, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
 });
