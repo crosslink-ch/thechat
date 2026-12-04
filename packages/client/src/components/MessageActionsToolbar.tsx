@@ -15,6 +15,7 @@ import type { MessageAction, MessageActionTarget } from "../lib/message-actions"
 import { useRecentReactionsStore } from "../stores/recent-reactions";
 import { EmojiImage } from "./EmojiImage";
 import { EmojiPickerPopover } from "./EmojiPicker";
+import { showToast } from "./Toast";
 import { menuContentClass, menuItemClass } from "./ui";
 
 /**
@@ -52,33 +53,45 @@ export function MessageActionsToolbar({
   onActionResult,
 }: MessageActionsToolbarProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const recent = useRecentReactionsStore((state) => state.recent);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [focusIndex, setFocusIndex] = useState(0);
-  const [inside, setInside] = useState(false);
+  /** Offset from the row's top while the toolbar sits inside the row; null straddles its top edge. */
+  const [top, setTop] = useState<number | null>(null);
   const [tipsBelow, setTipsBelow] = useState(false);
   const [done, setDone] = useState<MessageAction | null>(null);
+  // The quick reactions keep their order while the toolbar stays on this
+  // message, so a second click on the same spot takes a reaction back. The
+  // order of the recents changes after every reaction and shows on the next
+  // activation.
+  const [recent, setRecent] = useState(() => useRecentReactionsStore.getState().recent);
+  useLayoutEffect(() => {
+    if (visible) setRecent(useRecentReactionsStore.getState().recent);
+  }, [visible]);
 
   const quick = reactions.canReact ? recent.slice(0, QUICK_REACTIONS) : [];
   const bar = actions.filter((action) => action.toolbar === "bar");
   const more = actions.filter((action) => action.toolbar === "more");
 
-  // Straddle the message's top edge, unless the scroll area would clip the
-  // toolbar (the first message): then sit inside the message, with tooltips
-  // below the buttons.
+  // Straddle the message's top edge. Where the scroll area would clip that
+  // (the first message, or a long message scrolled past its top), sit at the
+  // top of the message's visible part instead, with tooltips below the buttons.
   useLayoutEffect(() => {
     if (!visible) return;
     // The message row: the toolbar is positioned against it.
     const row = ref.current?.offsetParent;
     if (!(row instanceof HTMLElement)) return;
-    const rowTop = row.getBoundingClientRect().top;
     const scroller = scrollParent(row);
-    const edge = scroller ? scroller.getBoundingClientRect().top : 0;
-    const roomAbove = rowTop - edge;
-    const fitsAbove = roomAbove >= TOOLBAR_OVERHANG + 4;
-    setInside(!fitsAbove);
-    setTipsBelow(!fitsAbove || roomAbove - TOOLBAR_OVERHANG < TOOLTIP_ROOM);
+    const place = () => {
+      const edge = scroller ? scroller.getBoundingClientRect().top : 0;
+      const roomAbove = row.getBoundingClientRect().top - edge;
+      const fitsAbove = roomAbove >= TOOLBAR_OVERHANG + 4;
+      setTop(fitsAbove ? null : Math.max(0, -roomAbove) + 4);
+      setTipsBelow(!fitsAbove || roomAbove - TOOLBAR_OVERHANG < TOOLTIP_ROOM);
+    };
+    place();
+    scroller?.addEventListener("scroll", place, { passive: true });
+    return () => scroller?.removeEventListener("scroll", place);
   }, [visible]);
 
   useEffect(() => {
@@ -92,7 +105,11 @@ export function MessageActionsToolbar({
     onActionResult(null);
     try {
       await action.run(target);
-      if (action.done) setDone(action);
+      if (!action.done) return;
+      // A menu item is gone when its action finishes, and the pointer may
+      // already be on another message: confirm in a toast instead.
+      if (action.toolbar === "more") showToast(action.done);
+      else setDone(action);
     } catch {
       onActionResult(action.failed ?? `Could not ${action.label.toLowerCase()}. Try again.`);
     }
@@ -133,9 +150,12 @@ export function MessageActionsToolbar({
         const index = items().indexOf(event.target as HTMLElement);
         if (index >= 0) setFocusIndex(index);
       }}
-      className={`absolute right-4 z-10 flex items-center gap-px rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-input transition-opacity duration-100 ${
-        inside ? "top-1" : "-top-4"
-      } ${visible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+      style={top === null ? undefined : { top }}
+      // Fades in, but hides at once, so that moving between messages never
+      // shows two toolbars.
+      className={`absolute right-4 z-10 flex items-center gap-px rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-input ${
+        top === null ? "-top-4" : ""
+      } ${visible ? "opacity-100 transition-opacity duration-100" : "pointer-events-none opacity-0"}`}
     >
       {quick.map((emoji) => {
         const mine = reactions.mine.includes(emoji);
@@ -148,8 +168,9 @@ export function MessageActionsToolbar({
             aria-label={`React with ${describeEmoji(emoji)}`}
             aria-pressed={mine}
             data-tooltip={mine ? `Remove ${tip}` : `React with ${tip}`}
-            disabled={reactions.pending !== null}
-            className={mine ? "bg-accent/15 hover:bg-accent/25" : undefined}
+            // Not disabled while a reaction is saved: that would drop the
+            // keyboard focus. The controller ignores clicks until then.
+            aria-disabled={reactions.pending !== null || undefined}
             onClick={() => reactions.pick(emoji)}
           >
             <EmojiImage emoji={emoji} size={18} />
@@ -199,16 +220,8 @@ export function MessageActionsToolbar({
           }}
         >
           <DropdownMenu.Trigger asChild>
-            <ToolbarButton
-              tabIndex={tabIndex()}
-              aria-label="More actions"
-              data-tooltip={(done && more.includes(done) && done.done) || "More actions"}
-            >
-              {done && more.includes(done) ? (
-                <Check size={16} aria-hidden="true" className="text-success" />
-              ) : (
-                <MoreHorizontal size={16} aria-hidden="true" />
-              )}
+            <ToolbarButton tabIndex={tabIndex()} aria-label="More actions" data-tooltip="More actions">
+              <MoreHorizontal size={16} aria-hidden="true" />
             </ToolbarButton>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
@@ -236,14 +249,21 @@ export function MessageActionsToolbar({
 }
 
 const ToolbarButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button"> & { "data-tooltip": string }>(
-  function ToolbarButton({ className, ...props }, ref) {
+  function ToolbarButton(props, ref) {
+    // One background per state: two background utilities in one class list
+    // do not override each other by their order in the list.
+    const pressed = props["aria-pressed"] === true;
     return (
       <button
         ref={ref}
         type="button"
         data-toolbar-item
         {...props}
-        className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-text-muted transition-colors duration-100 hover:bg-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-wait data-[state=open]:bg-hover data-[state=open]:text-text ${className ?? ""}`}
+        className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 p-0 transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent aria-disabled:cursor-wait ${
+          pressed
+            ? "bg-accent/15 text-text hover:bg-accent/25"
+            : "bg-transparent text-text-muted hover:bg-hover hover:text-text data-[state=open]:bg-hover data-[state=open]:text-text"
+        }`}
       />
     );
   },

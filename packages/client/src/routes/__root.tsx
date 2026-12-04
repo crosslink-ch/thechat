@@ -21,6 +21,7 @@ import { HermesBotModal } from "../components/HermesBotModal";
 import { registerGlobalWsHandlers } from "../lib/ws-global-handlers";
 import { createCommands, useCommandsStore } from "../commands";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { Toaster } from "../components/Toast";
 import { useCtrlWheelZoom } from "../hooks/useCtrlWheelZoom";
 import { registerSearchNavigator } from "../lib/search-navigation";
 import { registerSearchDirectoryInvalidation, useSearchDirectoryStore } from "../stores/search-directory";
@@ -118,6 +119,7 @@ export function RootView({ authLoading, authenticated, routeKey = "" }: RootView
               <ErrorBoundary name="Route">
                 <Outlet />
               </ErrorBoundary>
+              <Toaster />
           </ResponsiveShell>
           <CommandPalette />
           <PlatformDialogs />
