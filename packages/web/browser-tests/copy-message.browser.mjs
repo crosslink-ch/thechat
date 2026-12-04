@@ -52,12 +52,17 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
             await copy.click();
           };
           const shownToolbars = page.locator('[data-message-toolbar][data-visible="true"]');
+          // Rest the pointer on the composer, away from every message.
+          const pointerAway = async () => {
+            const composer = await page.locator(".chat-composer").boundingBox();
+            await page.mouse.move(composer.x + composer.width / 2, composer.y + composer.height / 2);
+          };
           await copy.waitFor({ state: "attached" });
           await row.scrollIntoViewIfNeeded();
           await page.evaluate(() => document.fonts.ready);
           const opacity = () => copy.evaluate((el) => getComputedStyle(el.closest("[data-message-toolbar], [data-message-actions]")).opacity);
           if (!touch) {
-            await page.mouse.move(0, 0);
+            await pointerAway();
             assert.equal(await opacity(), "0");
             assert.equal(await shownToolbars.count(), 0, "no toolbar at rest");
             await row.hover();
@@ -109,7 +114,7 @@ test("copy uses the real browser clipboard in shared chat views", async (t) => {
             assert.notEqual(await visual.evaluate((el) => getComputedStyle(el).boxShadow), "none", "keyboard focus must stay visible");
           } else {
             // The toolbar is one Tab stop after the reactions; arrow keys reach Copy text.
-            await page.mouse.move(0, 0);
+            await pointerAway();
             await reactedRow.locator("[data-reaction-add]").focus();
             await page.keyboard.press("Tab");
             assert.ok(await actions(reactedRow).evaluate((el) => el.contains(document.activeElement)), "Tab enters the toolbar");
