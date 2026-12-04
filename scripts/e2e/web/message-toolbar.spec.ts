@@ -21,7 +21,7 @@ const recentReactions = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('thechat:recent-reactions') ?? '[]') as string[]);
 
 test('hover toolbar: one toolbar per hovered message with quick reactions, picker, thread, copy text and copy link', async ({ page, request, context }, info) => {
-  test.skip(info.project.name !== 'chromium-desktop', 'The hover toolbar is for mouse devices; phones keep the buttons under messages');
+  test.skip(info.project.name !== 'chromium-desktop', 'The hover toolbar is for mouse devices; phones hold a message for its action sheet (message-sheet.spec.ts)');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const f = await seedWorkspace(request);
   const errors: string[] = [];
@@ -233,7 +233,7 @@ test('hover toolbar: one toolbar per hovered message with quick reactions, picke
 });
 
 test('hover toolbar: stays in view on a long message scrolled past its top', async ({ page, request }, info) => {
-  test.skip(info.project.name !== 'chromium-desktop', 'The hover toolbar is for mouse devices; phones keep the buttons under messages');
+  test.skip(info.project.name !== 'chromium-desktop', 'The hover toolbar is for mouse devices; phones hold a message for its action sheet (message-sheet.spec.ts)');
   const f = await seedWorkspace(request);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

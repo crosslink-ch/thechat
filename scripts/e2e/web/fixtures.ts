@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
 import { apiURL } from './environment.mjs';
@@ -64,4 +64,59 @@ export async function assertContained(page: Page, selector: string) {
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.vh + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }).toPass({ timeout: 5_000, intervals: [16, 50, 100] });
+}
+
+// A finger on a phone screen. chromium-phone gets real touch input through
+// CDP, so the browser's own scrolling, touch-action and pointercancel take
+// part; WebKit has no CDP in Playwright and gets the same pointer events
+// dispatched to the page.
+export async function finger(page: Page, project: string) {
+  if (project.startsWith('chromium')) {
+    const cdp = await page.context().newCDPSession(page);
+    return {
+      down: (x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+      move: (x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] }),
+      up: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+    };
+  }
+  let last = [0, 0];
+  const send = (type: string, x: number, y: number) => page.evaluate(({ type, x, y }) => {
+    const w = window as unknown as { __finger: Element };
+    if (type === 'pointerdown') w.__finger = document.elementFromPoint(x, y)!;
+    w.__finger.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true, pointerId: 11, pointerType: 'touch',
+      isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+    }));
+  }, { type, x, y });
+  return {
+    down: (x: number, y: number) => { last = [x, y]; return send('pointerdown', x, y); },
+    move: (x: number, y: number) => { last = [x, y]; return send('pointermove', x, y); },
+    up: () => send('pointerup', last[0]!, last[1]!),
+  };
+}
+
+/** A point on a message's text, away from the screen edge. */
+async function messagePoint(row: Locator) {
+  await row.scrollIntoViewIfNeeded();
+  const box = (await row.boundingBox())!;
+  return [Math.round(box.x + box.width / 2), Math.round(box.y + Math.min(box.height / 2, 20))] as const;
+}
+
+/** Press and hold a message on a phone until its action sheet opens. */
+export async function holdMessage(page: Page, row: Locator, project: string) {
+  const touch = await finger(page, project);
+  const [x, y] = await messagePoint(row);
+  await touch.down(x, y);
+  await page.waitForTimeout(700);
+  await touch.up();
+}
+
+/** Swipe a message to the right on a phone. `before` runs while the finger is still down. */
+export async function swipeMessage(page: Page, row: Locator, project: string, before?: () => Promise<void>) {
+  const touch = await finger(page, project);
+  const [, y] = await messagePoint(row);
+  await touch.down(80, y);
+  for (let step = 1; step <= 6; step++) await touch.move(80 + step * 20, y + 2);
+  await before?.();
+  await touch.up();
 }

@@ -20,7 +20,7 @@ import { menuContentClass, menuItemClass } from "./ui";
 
 /**
  * Devices with a mouse or trackpad get the hover toolbar, whatever the window
- * width; touch devices keep the buttons under the message.
+ * width; on touch devices a message is held for its action sheet.
  */
 export const MESSAGE_TOOLBAR_QUERY = "(hover: hover) and (pointer: fine)";
 

@@ -1,12 +1,16 @@
 import type { ChatMessage } from "@thechat/shared";
+import { MessageSquareText } from "lucide-react";
 import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useMessageGestures } from "../hooks/useMessageGestures";
 import { useMessageReactions } from "../hooks/useMessageReactions";
 import { useProfilePicture } from "../hooks/useProfilePicture";
 import { useBotAppearance } from "../lib/bot-appearance";
 import { availableMessageActions } from "../lib/message-actions";
 import { useMessageToolbarStore, usingKeyboard } from "../stores/message-toolbar";
 import { Avatar } from "./Avatar";
+import { MessageActionSheet, type MessageSheetView } from "./MessageActionSheet";
 import { MessageActionsToolbar, MESSAGE_TOOLBAR_QUERY } from "./MessageActionsToolbar";
+import { dismissMessageGestureHint } from "./MessageGestureHint";
 import { MessageReactions } from "./MessageReactions";
 import { useMediaQuery } from "./ResponsiveShell";
 import { ThreadReplySummary } from "./ThreadReplySummary";
@@ -135,8 +139,11 @@ export function SharedChatMessage({
   const actions = availableMessageActions(actionTarget);
   const hasActions = reactions.canReact || actions.length > 0;
   // Mouse and trackpad: one floating toolbar on the hovered or keyboard
-  // focused message. Touch: the buttons under the message.
-  const hoverToolbar = useMediaQuery(MESSAGE_TOOLBAR_QUERY) && hasActions;
+  // focused message. Touch: no buttons; holding the message opens its
+  // actions in a sheet, and swiping it to the right opens its thread.
+  const hoverDevice = useMediaQuery(MESSAGE_TOOLBAR_QUERY);
+  const hoverToolbar = hoverDevice && hasActions;
+  const touchActions = !hoverDevice && hasActions;
   // Keyed by row, not message: a thread's root shows in the conversation and
   // in the thread panel at the same time.
   const rowKey = useId();
@@ -177,9 +184,46 @@ export function SharedChatMessage({
     });
   };
 
+  // The action sheet: after a hold or a right-click, from the hidden Message
+  // actions button, or (in the picker) from the add button next to reactions.
+  // Closing keeps the view and its origin, for the closing animation and
+  // for where the focus goes afterwards.
+  const [sheet, setSheet] = useState<{ open: boolean; view: MessageSheetView; fromButton: boolean }>({
+    open: false,
+    view: "actions",
+    fromButton: false,
+  });
+  const openSheet = (view: MessageSheetView, fromButton: boolean) => {
+    setSheet({ open: true, view, fromButton });
+    if (hoverToolbar) onMenuOpenChange(true);
+  };
+  const closeSheet = () => {
+    setSheet((current) => ({ ...current, open: false }));
+    if (hoverToolbar) onMenuOpenChange(false);
+  };
+  const gestures = useMessageGestures({
+    rowRef,
+    touch: touchActions,
+    onHold: hasActions
+      ? () => {
+          dismissMessageGestureHint();
+          openSheet("actions", false);
+        }
+      : undefined,
+    onSwipe:
+      touchActions && openThread
+        ? () => {
+            dismissMessageGestureHint();
+            openThread();
+          }
+        : undefined,
+  });
+
   return (
     <div
       {...toolbarHandlers}
+      onPointerDown={gestures.onPointerDown}
+      onContextMenu={gestures.onContextMenu}
       ref={rowRef}
       data-message-id={message.id}
       data-message-grouped={merged ? "true" : "false"}
@@ -188,8 +232,10 @@ export function SharedChatMessage({
       data-message-highlighted={highlighted ? "true" : undefined}
       data-thread-open={threadOpen ? "true" : undefined}
       data-actions-active={toolbarActive ? "true" : undefined}
+      data-message-touch={touchActions ? "true" : undefined}
+      data-sheet-open={sheet.open ? "true" : undefined}
       className={`group/message group relative flex gap-2.5 px-5 transition-colors duration-100 ${
-        highlighted
+        highlighted || sheet.open
           ? "bg-accent/[0.12] shadow-[inset_3px_0_0_var(--color-accent)]"
           : toolbarActive
             ? "bg-white/[0.035]"
@@ -200,6 +246,11 @@ export function SharedChatMessage({
         message.interim ? "text-text-muted opacity-75" : ""
       }`}
     >
+      {touchActions && openThread && (
+        <span data-swipe-indicator aria-hidden="true">
+          <MessageSquareText size={17} />
+        </span>
+      )}
       {merged ? (
         <time
           dateTime={dateTime}
@@ -274,11 +325,25 @@ export function SharedChatMessage({
             controller={reactions}
             toolbar={hoverToolbar}
             active={toolbarActive}
-            copyText={message.content}
-            onReplyInThread={openThread}
+            onAddReaction={touchActions ? () => openSheet("picker", true) : undefined}
             actionError={actionError}
-            onActionError={setActionError}
             onPickerOpenChange={onMenuOpenChange}
+          />
+        )}
+        {hasActions && (
+          <MessageActionSheet
+            open={sheet.open}
+            view={sheet.view}
+            fromButton={sheet.fromButton}
+            onOpenChange={(open) => (open ? openSheet("actions", true) : closeSheet())}
+            onShowPicker={() => setSheet((current) => ({ ...current, view: "picker" }))}
+            trigger={touchActions}
+            senderName={message.senderName}
+            preview={messagePreview(message)}
+            reactions={reactions}
+            target={actionTarget}
+            actions={actions}
+            onActionResult={setActionError}
           />
         )}
         {/* Positioned against the row; last in the body for keyboard order. */}
@@ -295,6 +360,15 @@ export function SharedChatMessage({
       </div>
     </div>
   );
+}
+
+/** One line for the action sheet: the text, else what is attached. */
+function messagePreview(message: ChatMessage) {
+  const text = (message.content ?? "").replace(/\s+/g, " ").trim();
+  if (text) return text;
+  const files = message.attachments ?? [];
+  if (files.length === 1) return files[0]!.fileName;
+  return files.length > 1 ? `${files.length} attachments` : "";
 }
 
 function formatTime(iso: string) {

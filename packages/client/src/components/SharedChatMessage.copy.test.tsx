@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessage } from "@thechat/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SharedChatMessage } from "./SharedChatMessage";
+import { showToast, Toaster } from "./Toast";
 
 const message: ChatMessage = {
   id: "copy-message",
@@ -14,6 +15,9 @@ const message: ChatMessage = {
   threadId: null,
 };
 
+// The toast store outlives a test: start each one without the last toast.
+beforeEach(() => showToast(""));
+
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
   "clipboard",
@@ -24,30 +28,45 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, "clipboard");
 });
 
-describe("Copy message", () => {
+function setClipboard(value: { writeText: (text: string) => Promise<void> } | undefined) {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+}
+
+// jsdom has no hover: messages behave as on a touch device, with their
+// actions in the sheet behind the (visually hidden) Message actions button.
+function openSheet() {
+  fireEvent.click(screen.getByRole("button", { name: "Message actions" }));
+  return screen.getByRole("dialog", { name: "Message actions" });
+}
+
+describe("Copy text from the message action sheet", () => {
   it.each([false, true])(
-    "copies without reaction permissions when merged=%s",
+    "copies the message source, not the rendered text, without reaction permissions when merged=%s",
     async (merged) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { writeText },
-      });
+      setClipboard({ writeText });
       render(
-        <SharedChatMessage
-          message={{ ...message, senderType: "bot" }}
-          merged={merged}
-        >
-          Answer
-        </SharedChatMessage>,
+        <>
+          <SharedChatMessage
+            message={{ ...message, senderType: "bot" }}
+            merged={merged}
+          >
+            <p>Rendered message without Markdown syntax</p>
+          </SharedChatMessage>
+          <Toaster />
+        </>,
       );
+      const sheet = openSheet();
       expect(
-        screen.queryByRole("button", { name: "Add reaction" }),
+        within(sheet).queryByRole("button", { name: "Add reaction" }),
       ).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+      fireEvent.click(within(sheet).getByRole("button", { name: "Copy text" }));
       await waitFor(() =>
         expect(writeText).toHaveBeenCalledExactlyOnceWith(message.content),
       );
+      // The sheet closes at once, so a toast confirms the copy.
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(await screen.findByText("Message copied")).toBeInTheDocument();
     },
   );
 
@@ -61,80 +80,48 @@ describe("Copy message", () => {
         Attachment
       </SharedChatMessage>,
     );
+    const sheet = openSheet();
     expect(
-      screen.queryByRole("button", { name: "Copy message" }),
+      within(sheet).queryByRole("button", { name: "Copy text" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add reaction" }),
+      within(sheet).getByRole("button", { name: "Add reaction" }),
     ).toBeInTheDocument();
   });
 
   it.each(["denied", "unavailable"])(
-    "reports %s clipboard access and allows retry",
+    "reports %s clipboard access under the message and allows retry",
     async (failure) => {
       const writeText = vi
         .fn()
         .mockRejectedValue(new Error("Permission denied"));
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: failure === "denied" ? { writeText } : undefined,
-      });
+      setClipboard(failure === "denied" ? { writeText } : undefined);
+      const onSetReaction = vi.fn();
       render(
-        <SharedChatMessage
-          message={message}
-          merged={false}
-          onSetReaction={vi.fn()}
-        >
-          Message
-        </SharedChatMessage>,
+        <>
+          <SharedChatMessage
+            message={message}
+            merged={false}
+            onSetReaction={onSetReaction}
+          >
+            Message
+          </SharedChatMessage>
+          <Toaster />
+        </>,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+      fireEvent.click(within(openSheet()).getByRole("button", { name: "Copy text" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Could not copy message. Try again.",
       );
-      expect(
-        screen.getByRole("button", { name: "Copy message" }),
-      ).not.toHaveAttribute("title", "Copied!");
+      expect(screen.queryByText("Message copied")).not.toBeInTheDocument();
+
       writeText.mockResolvedValue(undefined);
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { writeText },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
-      await waitFor(() =>
-        expect(screen.getByRole("status")).toHaveTextContent("Message copied"),
-      );
+      setClipboard({ writeText });
+      fireEvent.click(within(openSheet()).getByRole("button", { name: "Copy text" }));
+      expect(await screen.findByText("Message copied")).toBeInTheDocument();
+      expect(writeText).toHaveBeenLastCalledWith(message.content);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(onSetReaction).not.toHaveBeenCalled();
     },
   );
-  it("copies the exact message source next to reactions, not rendered metadata", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText },
-    });
-    const onSetReaction = vi.fn();
-    render(
-      <SharedChatMessage
-        message={message}
-        merged={false}
-        onSetReaction={onSetReaction}
-      >
-        <p>Rendered message without Markdown syntax</p>
-      </SharedChatMessage>,
-    );
-
-    const copy = screen.getByRole("button", { name: "Copy message" });
-    expect(copy.parentElement).toBe(
-      screen.getByRole("button", { name: "Add reaction" }).parentElement,
-    );
-    fireEvent.click(copy);
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledExactlyOnceWith(message.content),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Message copied",
-    );
-    expect(onSetReaction).not.toHaveBeenCalled();
-  });
 });

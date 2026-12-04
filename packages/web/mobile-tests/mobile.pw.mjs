@@ -126,26 +126,170 @@ test("tasks, General and New task are navigable by touch", async ({ page }, info
   expect(errors).toEqual([]);
 });
 
-test("reaction picker and removal work without hover", async ({ page }, info) => {
+// A finger on the screen. Chromium gets real touch input through CDP, so the
+// browser's own scrolling, touch-action and pointercancel take part; WebKit
+// has no CDP in Playwright and gets the same pointer events dispatched.
+async function finger(page, info) {
+  if (info.project.name === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    return {
+      down: (x, y) => cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }),
+      move: (x, y) => cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] }),
+      up: () => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
+    };
+  }
+  let last = [0, 0];
+  const send = (type, x, y) => page.evaluate(({ type, x, y }) => {
+    if (type === "pointerdown") window.__finger = document.elementFromPoint(x, y);
+    window.__finger.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true, pointerId: 11, pointerType: "touch",
+      isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y,
+    }));
+  }, { type, x, y });
+  return {
+    down: (x, y) => { last = [x, y]; return send("pointerdown", x, y); },
+    move: (x, y) => { last = [x, y]; return send("pointermove", x, y); },
+    up: () => send("pointerup", ...last),
+  };
+}
+async function messagePoint(locator) {
+  const box = await locator.boundingBox();
+  return [Math.round(box.x + box.width / 2), Math.round(box.y + 12)];
+}
+async function hold(page, info, locator) {
+  const touchPoint = await finger(page, info);
+  const [x, y] = await messagePoint(locator);
+  await touchPoint.down(x, y);
+  await page.waitForTimeout(700);
+  await touchPoint.up();
+}
+
+test("hold opens the message's actions; reactions, the picker and removal work without hover", async ({ page }, info) => {
   const errors = await load(page);
-  const add = page.getByRole("button", { name: "Add reaction" });
-  await add.scrollIntoViewIfNeeded();
-  await expect(add).toHaveCSS("opacity", "1");
-  await touch(add);
-  await add.tap();
+  const row = page.locator('[data-message-id="fixture-message"]');
+  await row.scrollIntoViewIfNeeded();
+  // At rest a message shows no action buttons, only a visually hidden one.
+  for (const name of ["Add reaction", "Reply in thread", "Copy text", "Copy message"]) {
+    await expect(row.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  const hidden = await row.getByRole("button", { name: "Message actions" }).boundingBox();
+  expect(hidden.width).toBeLessThanOrEqual(1);
+  await expect(row).toHaveCSS("user-select", "none");
+
+  await hold(page, info, row);
+  const sheet = page.getByRole("dialog", { name: "Message actions" });
+  await expect(sheet).toBeVisible();
+  await within(sheet, 320, 640);
+  await expect(row).toHaveAttribute("data-sheet-open", "true");
+  const thumbs = sheet.getByRole("button", { name: "React with thumbs up sign" });
+  await touch(thumbs);
+  await touch(sheet.getByRole("button", { name: "Reply in thread" }));
+  await screenshot(page, info, "320-sheet");
+  await thumbs.tap();
+  await expect(sheet).toHaveCount(0);
+  const reaction = page.getByRole("button", { name: "👍 1 reaction" });
+  await expect(reaction).toHaveAttribute("aria-pressed", "true");
+  // A reaction chip stays one tap.
+  await reaction.tap();
+  await expect(reaction).toHaveCount(0);
+
+  // Every emoji, from the sheet's smiley.
+  await hold(page, info, row);
+  await sheet.getByRole("button", { name: "Add reaction" }).tap();
   const picker = page.getByRole("dialog", { name: "Choose a reaction" });
   await within(picker, 320, 640);
   // Phones keep the keyboard down until the search field is tapped.
   await expect(picker.getByRole("textbox", { name: "Search emoji" })).not.toBeFocused();
-  const thumbsUp = picker.getByRole("button", { name: "thumbs up sign" }).first();
-  await touch(thumbsUp);
-  await screenshot(page, info, "320-reactions");
-  await thumbsUp.tap();
+  const smile = picker.getByRole("button", { name: "smiling face with open mouth" }).first();
+  await touch(smile);
+  await screenshot(page, info, "320-picker");
+  await smile.tap();
   await expect(picker).toHaveCount(0);
-  const reaction = page.getByRole("button", { name: "👍 1 reaction" });
-  await expect(reaction).toHaveAttribute("aria-pressed", "true");
-  await reaction.tap();
-  await expect(reaction).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "😃 1 reaction" })).toHaveAttribute("aria-pressed", "true");
+
+  // Next to reactions, a small add button opens the picker at once.
+  const add = row.getByRole("button", { name: "Add reaction" });
+  await touch(add);
+  await add.tap();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("scrolling or moving the finger does not open the actions", async ({ page }, info) => {
+  const errors = await load(page);
+  const row = page.locator('[data-message-id="fixture-message"]');
+  const list = page.locator(".fixture-messages");
+  await row.scrollIntoViewIfNeeded();
+  const touchPoint = await finger(page, info);
+  const [x, y] = await messagePoint(row);
+  const before = await list.evaluate((el) => el.scrollTop);
+  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
+  await touchPoint.down(x, y);
+  if (info.project.name === "chromium") {
+    // A real drag: the browser scrolls the list and takes the pointer.
+    for (let step = 1; step <= 6; step++) await touchPoint.move(x, y - step * 15);
+  } else {
+    await list.evaluate((el) => el.scrollBy(0, 90));
+  }
+  await page.waitForTimeout(700);
+  await touchPoint.up();
+  expect(await list.evaluate((el) => el.scrollTop)).not.toBe(before);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).not.toHaveAttribute("data-pressing");
+
+  // Moving the finger a little further than a tap is not a hold either.
+  const [x2, y2] = await messagePoint(row);
+  await touchPoint.down(x2, y2);
+  await touchPoint.move(x2 - 4, y2 + 14);
+  await page.waitForTimeout(700);
+  await touchPoint.up();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("swiping a message to the right opens its thread, not from the screen edge", async ({ page }, info) => {
+  const errors = await load(page);
+  const row = page.locator('[data-message-id="fixture-message"]');
+  await row.scrollIntoViewIfNeeded();
+  const touchPoint = await finger(page, info);
+  const [, y] = await messagePoint(row);
+  // From the left edge the gesture belongs to the system (Safari's back swipe).
+  await touchPoint.down(10, y);
+  for (let step = 1; step <= 6; step++) await touchPoint.move(10 + step * 20, y);
+  await touchPoint.up();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("opened-thread")).toHaveText("");
+
+  await touchPoint.down(80, y);
+  for (let step = 1; step <= 6; step++) await touchPoint.move(80 + step * 20, y + 2);
+  await expect(row).toHaveAttribute("data-swipe-armed", "");
+  await screenshot(page, info, "320-swipe");
+  await touchPoint.up();
+  await expect(page.getByTestId("opened-thread")).toHaveText("fixture-message");
+  await expect(row).not.toHaveAttribute("data-swipe");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("the hidden Message actions button opens the sheet from the keyboard", async ({ page }) => {
+  const errors = await load(page);
+  const row = page.locator('[data-message-id="fixture-message"]');
+  const button = row.getByRole("button", { name: "Message actions" });
+  await button.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(button).toBeFocused();
+  // Shown while it has the keyboard focus.
+  expect((await button.boundingBox()).width).toBeGreaterThan(44);
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Message actions" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "React with thumbs up sign" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(button).toBeFocused();
   expect(errors).toEqual([]);
 });
 
