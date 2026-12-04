@@ -90,6 +90,8 @@ describeReactions("Message reactions", function () {
     const row = await $(`[data-message-id="${MESSAGE_ID}"]`);
     await row.waitForExist({ timeout: 30_000 });
     await row.scrollIntoView();
+    // With a mouse the actions sit in the toolbar that hovering the message shows.
+    await row.moveTo();
     const addReaction = await row.$('button[aria-label="Add reaction"]');
     await addReaction.moveTo();
     await addReaction.click();

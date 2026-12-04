@@ -524,6 +524,8 @@ export interface EmojiPickerPopoverProps extends Omit<EmojiPickerProps, "classNa
   open: boolean;
   onOpenChange: (open: boolean) => void;
   align?: "start" | "center" | "end";
+  /** Block the page behind the picker: the first click outside only closes it. */
+  modal?: boolean;
 }
 
 /** The picker in a popover below (or, without room, above) its trigger. */
@@ -534,10 +536,11 @@ export function EmojiPickerPopover({
   onPick,
   selected,
   align = "end",
+  modal = false,
 }: EmojiPickerPopoverProps) {
   const touch = useMediaQuery(EMOJI_PICKER_TOUCH_QUERY);
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root open={open} onOpenChange={onOpenChange} modal={modal}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
