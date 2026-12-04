@@ -281,17 +281,18 @@ export function SharedChatMessage({
             onPickerOpenChange={onMenuOpenChange}
           />
         )}
+        {/* Positioned against the row; last in the body for keyboard order. */}
+        {hoverToolbar && (
+          <MessageActionsToolbar
+            visible={toolbarActive}
+            reactions={reactions}
+            target={actionTarget}
+            actions={actions}
+            onMenuOpenChange={onMenuOpenChange}
+            onActionResult={setActionError}
+          />
+        )}
       </div>
-      {hoverToolbar && (
-        <MessageActionsToolbar
-          visible={toolbarActive}
-          reactions={reactions}
-          target={actionTarget}
-          actions={actions}
-          onMenuOpenChange={onMenuOpenChange}
-          onActionResult={setActionError}
-        />
-      )}
     </div>
   );
 }

@@ -69,8 +69,9 @@ export function MessageActionsToolbar({
   // below the buttons.
   useLayoutEffect(() => {
     if (!visible) return;
-    const row = ref.current?.parentElement;
-    if (!row) return;
+    // The message row: the toolbar is positioned against it.
+    const row = ref.current?.offsetParent;
+    if (!(row instanceof HTMLElement)) return;
     const rowTop = row.getBoundingClientRect().top;
     const scroller = scrollParent(row);
     const edge = scroller ? scroller.getBoundingClientRect().top : 0;
