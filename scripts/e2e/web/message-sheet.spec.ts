@@ -211,6 +211,8 @@ test('desktop: right-click opens the action sheet; links keep the browser menu; 
   await row(reacted.id).getByText('Can someone check the staging build?').click({ button: 'right' });
   await expect(sheet).toBeVisible();
   await expect(row(reacted.id)).toHaveAttribute('data-sheet-open', 'true');
+  // Not the same actions twice: the toolbar hides while the sheet is open.
+  await expect(row(reacted.id).locator('[data-message-toolbar]')).toHaveAttribute('data-visible', 'false');
   await evidence(page, 'desktop-1280-right-click-sheet');
   await sheet.getByRole('button', { name: 'React with thumbs up sign' }).click();
   await expect(sheet).toHaveCount(0);

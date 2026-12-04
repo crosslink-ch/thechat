@@ -349,7 +349,8 @@ export function SharedChatMessage({
         {/* Positioned against the row; last in the body for keyboard order. */}
         {hoverToolbar && (
           <MessageActionsToolbar
-            visible={toolbarActive}
+            // The action sheet (right-click) has the same actions.
+            visible={toolbarActive && !sheet.open}
             reactions={reactions}
             target={actionTarget}
             actions={actions}
