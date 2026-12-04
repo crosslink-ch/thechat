@@ -43,6 +43,12 @@ import { useMediaQuery } from "./ResponsiveShell";
 
 /** The same condition as mobile.css's 44 px touch targets. */
 export const EMOJI_PICKER_TOUCH_QUERY = "(max-width: 1023px), (pointer: coarse)";
+/**
+ * Devices without a mouse, whatever the window width: the search field waits
+ * for a tap there, so the on-screen keyboard does not cover the emojis, and
+ * there is no hover preview.
+ */
+export const EMOJI_PICKER_NO_HOVER_QUERY = "(pointer: coarse), (hover: none)";
 
 const SEARCH_LIMIT = 240;
 const RECENT_ROWS = 2;
@@ -67,6 +73,12 @@ interface PickerSection {
   emojis: readonly string[];
 }
 
+/** A cell of the list: the section's index and the emoji's index in it. */
+interface CellKey {
+  section: number;
+  index: number;
+}
+
 interface GridMetrics {
   columns: number;
   cell: number;
@@ -88,12 +100,13 @@ export interface EmojiPickerProps {
  * its container, so it works in a popover (EmojiPickerPopover) as well as in
  * a sheet. Containers close it on Escape (Radix Popover and Dialog do).
  *
- * Only the sections near the visible part of the list mount their emojis;
- * the others keep their height, so scrolling and the category tabs work as if
- * every emoji were there.
+ * Only the sections near the visible part of the list, and the one with the
+ * focused emoji, mount their emojis; the others keep their height, so
+ * scrolling and the category tabs work as if every emoji were there.
  */
 export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPickerProps) {
   const touch = useMediaQuery(EMOJI_PICKER_TOUCH_QUERY);
+  const noHover = useMediaQuery(EMOJI_PICKER_NO_HOVER_QUERY);
   const recent = useRecentReactionsStore((state) => state.recent);
   const tone = useRecentReactionsStore((state) => state.skinTone);
   const setSkinTone = useRecentReactionsStore((state) => state.setSkinTone);
@@ -101,6 +114,9 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
   const [tonesOpen, setTonesOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
+  // The emoji that has the focus, while the focus is in the list.
+  const [focusedCell, setFocusedCell] = useState<CellKey | null>(null);
+  const focusPending = useRef(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const pendingJump = useRef<number | null>(null);
@@ -155,11 +171,36 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
     [query, searching, tone],
   );
 
+  const listed: PickerSection[] = searching
+    ? [{ title: "Search results", icon: Search, emojis: results }]
+    : sections;
+
   let activeSection = -1;
   if (!searching) {
     offsets.forEach((offset, index) => {
       if (offset.top <= scrollTop + 1) activeSection = index;
     });
+  }
+
+  // The one emoji Tab and ArrowDown from the search field go to: the focused
+  // one, else the first one in view (after a category jump, its first emoji).
+  let tabStop: CellKey | null = null;
+  if (focusedCell && focusedCell.index < (listed[focusedCell.section]?.emojis.length ?? 0)) {
+    tabStop = focusedCell;
+  } else if (searching) {
+    tabStop = results.length ? { section: 0, index: 0 } : null;
+  } else {
+    for (let index = Math.max(activeSection, 0); index < sections.length; index++) {
+      // The first row below the sticky heading.
+      const row =
+        index === activeSection
+          ? Math.max(0, Math.ceil((scrollTop - offsets[index]!.top - 2) / cell))
+          : 0;
+      if (row * columns < sections[index]!.emojis.length) {
+        tabStop = { section: index, index: row * columns };
+        break;
+      }
+    }
   }
 
   const scrollToSection = useCallback(
@@ -177,6 +218,24 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
     scrollToSection(pendingJump.current);
     pendingJump.current = null;
   });
+
+  // Focus a cell once it is rendered: its section stays mounted while it has
+  // the focus, wherever the list is scrolled.
+  useLayoutEffect(() => {
+    if (!focusPending.current) return;
+    focusPending.current = false;
+    if (!focusedCell) return;
+    const target = scrollerRef.current?.querySelector<HTMLElement>(
+      `[data-emoji-cell="${focusedCell.section}:${focusedCell.index}"]`,
+    );
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  });
+
+  const focusCell = (key: CellKey) => {
+    focusPending.current = true;
+    setFocusedCell({ ...key });
+  };
 
   const jumpTo = (index: number) => {
     if (searching) {
@@ -202,49 +261,34 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
   const cellFrom = (event: SyntheticEvent) =>
     (event.target as HTMLElement).closest<HTMLButtonElement>("[data-emoji-cell]");
 
-  const firstCell = () =>
-    scrollerRef.current?.querySelector<HTMLButtonElement>("[data-emoji-cell]") ?? null;
-
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && searching) {
       event.preventDefault();
       if (results[0]) onPick(results[0]);
-    } else if (event.key === "ArrowDown") {
-      const target = firstCell();
-      if (target) {
-        event.preventDefault();
-        target.focus();
-      }
+    } else if (event.key === "ArrowDown" && tabStop) {
+      event.preventDefault();
+      focusCell(tabStop);
     }
   };
 
   const onGridKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const from = cellFrom(event);
-    const scroller = scrollerRef.current;
-    if (!from || !scroller) return;
-    const target = neighbourCell(scroller, from, event.key);
+    const from = cellKey(cellFrom(event));
+    if (!from) return;
+    const pageRows = Math.max(1, Math.floor((viewport - header) / cell));
+    const target = moveCell(listed, columns, from, event.key, pageRows);
     if (target === undefined) return;
     event.preventDefault();
-    if (target) {
-      target.focus();
-      target.scrollIntoView({ block: "nearest" });
-    } else if (event.key === "ArrowUp") {
-      searchRef.current?.focus();
-    }
+    if (target) focusCell(target);
+    else if (event.key === "ArrowUp") searchRef.current?.focus();
   };
 
-  const shownSections: (PickerSection & { mounted: boolean })[] = searching
-    ? [{ title: "Search results", icon: Search, emojis: results, mounted: true }]
-    : sections.map((section, index) => {
-        // Mount what is visible plus half a screen above and below.
-        const offset = offsets[index]!;
-        return {
-          ...section,
-          mounted:
-            offset.top < scrollTop + viewport * 1.5 &&
-            offset.top + offset.height > scrollTop - viewport / 2,
-        };
-      });
+  // Mount what is visible plus half a screen above and below, and the section
+  // of the focused emoji, so the focus never drops out of the list.
+  const isMounted = (index: number) => {
+    if (searching || index === tabStop?.section) return true;
+    const offset = offsets[index]!;
+    return offset.top < scrollTop + viewport * 1.5 && offset.top + offset.height > scrollTop - viewport / 2;
+  };
 
   return (
     <div
@@ -339,18 +383,30 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
         onFocus={(event) => {
           const target = cellFrom(event);
           if (target?.dataset.emoji) setPreview(target.dataset.emoji);
+          const key = cellKey(target);
+          if (key) {
+            setFocusedCell((current) =>
+              current?.section === key.section && current.index === key.index ? current : key,
+            );
+          }
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocusedCell(null);
+          }
         }}
         onKeyDown={onGridKeyDown}
       >
-        {shownSections.map((section, index) => (
+        {listed.map((section, index) => (
           <EmojiSection
             key={section.title}
+            section={index}
             title={section.title}
             emojis={section.emojis}
-            mounted={section.mounted}
+            mounted={isMounted(index)}
             metrics={metrics}
             selected={selectedSet}
-            tabbable={index === 0}
+            tabStop={tabStop?.section === index ? tabStop.index : -1}
           />
         ))}
         {searching && results.length === 0 && (
@@ -361,7 +417,7 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
         {searching ? (results.length ? `${results.length} emoji found` : "No emoji found") : ""}
       </p>
 
-      {!touch && (
+      {!noHover && (
         <div className="flex h-11 shrink-0 items-center gap-2.5 border-t border-border px-3 text-[0.857rem] text-text-muted">
           {preview ? (
             <>
@@ -381,19 +437,22 @@ export function EmojiPicker({ onPick, selected = [], className = "" }: EmojiPick
 }
 
 const EmojiSection = memo(function EmojiSection({
+  section,
   title,
   emojis,
   mounted,
   metrics,
   selected,
-  tabbable,
+  tabStop,
 }: {
+  section: number;
   title: string;
   emojis: readonly string[];
   mounted: boolean;
   metrics: GridMetrics;
   selected: ReadonlySet<string>;
-  tabbable: boolean;
+  /** The index of the emoji that is in the tab order, or -1. */
+  tabStop: number;
 }) {
   const { columns, cell, header, emojiSize } = metrics;
   if (emojis.length === 0) return null;
@@ -419,12 +478,12 @@ const EmojiSection = memo(function EmojiSection({
               <button
                 key={emoji}
                 type="button"
-                data-emoji-cell
+                data-emoji-cell={`${section}:${index}`}
                 data-emoji={emoji}
-                tabIndex={tabbable && index === 0 ? 0 : -1}
+                tabIndex={index === tabStop ? 0 : -1}
                 aria-label={describeEmoji(emoji)}
                 aria-pressed={mine || undefined}
-                className={`flex h-full w-full cursor-pointer items-center justify-center rounded-lg border-none p-0 outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                className={`flex h-full w-full scroll-mt-8 cursor-pointer items-center justify-center rounded-lg border-none p-0 outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
                   mine ? "bg-accent/15 hover:bg-accent/25" : "bg-transparent hover:bg-hover focus-visible:bg-hover"
                 }`}
               >
@@ -484,38 +543,62 @@ function useGridMetrics(scroller: RefObject<HTMLDivElement | null>, touch: boole
   return metrics;
 }
 
+function cellKey(cell: HTMLElement | null): CellKey | null {
+  const match = /^(\d+):(\d+)$/.exec(cell?.dataset.emojiCell ?? "");
+  return match ? { section: Number(match[1]), index: Number(match[2]) } : null;
+}
+
 /**
- * The cell an arrow key moves to: the previous or next one, or the closest one
- * in the row above or below. `null` means there is none in that direction,
- * `undefined` that the key is not an arrow key.
+ * The cell a key moves the focus to: arrows by one emoji or one row, Page Up
+ * and Page Down by a page of rows, across sections (the same column, or the
+ * last emoji of a shorter row). `null` means there is no cell in that
+ * direction, `undefined` that the key does not move the focus.
  */
-function neighbourCell(scroller: HTMLElement, from: HTMLElement, key: string) {
-  const cells = Array.from(scroller.querySelectorAll<HTMLButtonElement>("[data-emoji-cell]"));
-  const index = cells.indexOf(from as HTMLButtonElement);
-  if (key === "ArrowLeft") return cells[index - 1] ?? null;
-  if (key === "ArrowRight") return cells[index + 1] ?? null;
-  if (key !== "ArrowUp" && key !== "ArrowDown") return undefined;
-  const origin = from.getBoundingClientRect();
-  const down = key === "ArrowDown";
-  let rowTop: number | null = null;
-  let best: HTMLButtonElement | null = null;
-  let bestDistance = Infinity;
-  for (const cell of cells) {
-    const box = cell.getBoundingClientRect();
-    if (down ? box.top <= origin.top + 1 : box.top >= origin.top - 1) continue;
-    if (rowTop === null || (down ? box.top < rowTop - 1 : box.top > rowTop + 1)) {
-      rowTop = box.top;
-      best = null;
-      bestDistance = Infinity;
+function moveCell(
+  sections: readonly PickerSection[],
+  columns: number,
+  from: CellKey,
+  key: string,
+  pageRows: number,
+): CellKey | null | undefined {
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    const step = key === "ArrowRight" ? 1 : -1;
+    let section = from.section;
+    let index = from.index + step;
+    while (section >= 0 && section < sections.length) {
+      if (index >= 0 && index < sections[section]!.emojis.length) return { section, index };
+      section += step;
+      index = step > 0 ? 0 : (sections[section]?.emojis.length ?? 0) - 1;
     }
-    if (Math.abs(box.top - rowTop) > 1) continue;
-    const distance = Math.abs(box.left - origin.left);
-    if (distance < bestDistance) {
-      best = cell;
-      bestDistance = distance;
-    }
+    return null;
   }
-  return best;
+  const steps: Partial<Record<string, number>> = {
+    ArrowUp: -1,
+    ArrowDown: 1,
+    PageUp: -pageRows,
+    PageDown: pageRows,
+  };
+  const step = steps[key];
+  if (step === undefined) return undefined;
+  // The first cell of every row, in order.
+  const rows: CellKey[] = [];
+  sections.forEach((section, index) => {
+    for (let start = 0; start < section.emojis.length; start += columns) {
+      rows.push({ section: index, index: start });
+    }
+  });
+  const column = from.index % columns;
+  const row = rows.findIndex(
+    (start) => start.section === from.section && start.index === from.index - column,
+  );
+  let to = row + step;
+  if (to < 0 || to >= rows.length) {
+    if (Math.abs(step) === 1) return null;
+    to = Math.min(Math.max(to, 0), rows.length - 1);
+  }
+  const start = rows[to]!;
+  const length = sections[start.section]!.emojis.length;
+  return { section: start.section, index: Math.min(start.index + column, length - 1) };
 }
 
 export interface EmojiPickerPopoverProps extends Omit<EmojiPickerProps, "className"> {
@@ -538,7 +621,7 @@ export function EmojiPickerPopover({
   align = "end",
   modal = false,
 }: EmojiPickerPopoverProps) {
-  const touch = useMediaQuery(EMOJI_PICKER_TOUCH_QUERY);
+  const noHover = useMediaQuery(EMOJI_PICKER_NO_HOVER_QUERY);
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange} modal={modal}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
@@ -549,10 +632,10 @@ export function EmojiPickerPopover({
           sideOffset={6}
           collisionPadding={8}
           aria-label="Choose a reaction"
-          // On phones the search field waits for a tap, so the keyboard does
-          // not cover the emojis as soon as the picker opens.
+          // Without a mouse the search field waits for a tap, so the on-screen
+          // keyboard does not cover the emojis as soon as the picker opens.
           onOpenAutoFocus={(event) => {
-            if (touch) event.preventDefault();
+            if (noHover) event.preventDefault();
           }}
           className="z-50 flex h-[min(29rem,var(--radix-popover-content-available-height))] w-[min(25.5rem,calc(100vw_-_1rem))] flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-card animate-fade-in"
         >
