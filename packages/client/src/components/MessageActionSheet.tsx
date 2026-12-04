@@ -158,7 +158,7 @@ export function MessageActionSheet({
             if (!fromButton || movedOn) event.preventDefault();
           }}
           style={drag ? ({ "--sheet-drag": `${drag}px` } as CSSProperties) : undefined}
-          className={`message-sheet fixed inset-x-0 z-50 mx-auto flex w-full max-w-[30rem] flex-col rounded-t-2xl border-t border-border-strong bg-surface min-[30rem]:border-x text-text shadow-card outline-none animate-sheet-in data-[state=closed]:animate-sheet-out motion-reduce:animate-none ${
+          className={`message-sheet fixed inset-x-0 z-50 mx-auto flex w-full max-w-[30rem] flex-col rounded-t-2xl border-t border-border-strong bg-surface text-text shadow-card outline-none animate-sheet-in data-[state=closed]:animate-sheet-out motion-reduce:animate-none ${
             drag ? "" : "transition-[translate] duration-200"
           }`}
         >

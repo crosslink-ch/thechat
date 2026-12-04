@@ -296,3 +296,12 @@
 .message-sheet-picker {
   height: calc(var(--app-viewport-height, 100dvh) * 0.76 - 26px);
 }
+/* Wider than a phone (a tablet, or a right-click with a mouse): a card that
+   floats above the bottom edge. */
+@media (min-width: 30rem) {
+  .message-sheet {
+    translate: 0 calc(-100% - 16px + var(--sheet-drag, 0px));
+    border-width: 1px;
+    border-radius: var(--radius-2xl);
+  }
+}
