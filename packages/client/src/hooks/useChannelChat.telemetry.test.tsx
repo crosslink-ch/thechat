@@ -149,7 +149,13 @@ describe("message send telemetry", () => {
     const requests = exporter
       .getFinishedSpans()
       .filter((span) => span.name === "message.send.request")
-      .sort((left, right) => left.startTime[1] - right.startTime[1]);
+      // HrTime is [seconds, nanoseconds]: compare both, or two spans either side
+      // of a second boundary sort the wrong way round.
+      .sort(
+        (left, right) =>
+          left.startTime[0] - right.startTime[0] ||
+          left.startTime[1] - right.startTime[1],
+      );
     expect(requests).toHaveLength(2);
     expect(requests[0]!.status.code).toBe(SpanStatusCode.ERROR);
     expect(requests[0]!.attributes["thechat.message.outcome"]).toBe("failed");
