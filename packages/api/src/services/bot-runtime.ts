@@ -16,6 +16,7 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import type {
   BotInvocationPublic,
   BotInvocationProgressEventPublic,
+  BotMessageQuote,
   BotRuntimeSnapshot,
   ChatMessage,
   ChatAttachment,
@@ -50,6 +51,7 @@ import {
 import { createChatMessageSentV1 } from "../events/envelope";
 import { enqueueDomainEvent } from "../events/outbox";
 import { resolveMessageBotTargetIds } from "./message-bot-targets";
+import { botMessageQuote } from "./message-quotes";
 import {
   canonicalizeMessageBody,
   messageBodyHasText,
@@ -914,6 +916,7 @@ async function handleWebhookInvocation(invocationId: string, signal?:AbortSignal
       threadId: loaded.triggerMessage.threadId,
       senderId: loaded.triggerMessage.senderId,
       senderName: loaded.triggerSender.name,
+      quote: await botMessageQuote(loaded.triggerMessage.id),
       attachments: loaded.bot.attachmentAccess
         ? await messageAttachmentsForBotDelivery(loaded.triggerMessage.id)
         : [],
@@ -969,6 +972,8 @@ export interface HermesPlatformEvent {
    */
   project?: HermesPlatformProject;
   text: string;
+  /** Quoted context, separate from the prompt and absent without a live quote. */
+  quote?: BotMessageQuote;
   /**
    * Present for a "parts-v1" message: the ordered text and user references
    * (IDs plus label snapshots). `text` is the prompt with this bot removed.
@@ -1081,6 +1086,9 @@ async function claimHermesPlatformInvocation(
     return null;
   }
 
+  // Resolve before consuming a polling claim, but never copy the quote into
+  // requestJson (also visible in the run inspector) or the stored webhook body.
+  const quote = deliveryMode === "polling" ? await botMessageQuote(prepared.event.messageId) : null;
   const now = new Date();
   const persistedRequestJson =
     deliveryMode === "webhook"
@@ -1146,7 +1154,7 @@ async function claimHermesPlatformInvocation(
   }
 
   await publishInvocationUpdate(invocationId);
-  return prepared.event;
+  return quote ? { ...prepared.event, quote } : prepared.event;
 }
 
 export async function claimHermesPlatformEvents(botId: string, limit = 10): Promise<HermesPlatformEvent[]> {
@@ -1390,9 +1398,17 @@ async function deliverHermesPlatformWebhookInvocation(
         return;
       }
 
-      const timestamp = Math.floor(Date.now() / 1000);
-      const signature = signWebhookPayload(body, loaded.bot.webhookSecret, timestamp);
       try {
+        // Only the quote is live across attempts: a deleted source must not
+        // reappear on retry. Everything else uses the originally claimed bytes.
+        const quote = await botMessageQuote(loaded.triggerMessage.id);
+        if (quote) {
+          const payload = JSON.parse(body) as { event: HermesPlatformEvent };
+          payload.event.quote = quote;
+          body = JSON.stringify(payload);
+        }
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = signWebhookPayload(body, loaded.bot.webhookSecret, timestamp);
         const response = await fetch(loaded.bot.webhookUrl, {
           method: "POST",
           signal: options.signal,

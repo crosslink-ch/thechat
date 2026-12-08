@@ -204,6 +204,13 @@
       "when": 1796765637204,
       "tag": "0028_message_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796768322312,
+      "tag": "0029_message_quotes",
+      "breakpoints": true
     }
   ]
 }

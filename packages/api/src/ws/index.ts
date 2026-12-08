@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { z } from "zod";
+import { messageQuoteSchema } from "../services/message-quotes";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { conversationParticipants } from "../db/schema";
@@ -45,6 +46,7 @@ const wsClientEventSchema = z.union([
       threadId: z.string().uuid().nullable().optional(),
       parentMessageId: z.string().uuid().nullable().optional(),
       alsoSendToConversation: z.boolean().optional(),
+      quote: messageQuoteSchema,
       attachmentIds: z.array(z.string().uuid()).max(25).default([]),
     })
     .transform((event, ctx) => {
@@ -469,13 +471,14 @@ async function handleSendMessage(
   threadId?: string | null,
   clientMessageId?: string,
   attachmentIds: string[] = [],
-  reply: { parentMessageId?: string | null; alsoSendToConversation?: boolean } = {},
+  reply: Pick<Extract<ParsedWsClientEvent, { type: "send_message" }>, "parentMessageId" | "alsoSendToConversation" | "quote"> = {},
 ) {
   try {
     await sendMessage(conversationId, userId, userName, body, {
       threadId: reply.parentMessageId ? (threadId ?? undefined) : (threadId ?? null),
       parentMessageId: reply.parentMessageId ?? null,
       alsoSendToConversation: reply.alsoSendToConversation,
+      quote: reply.quote,
       clientMessageId,
       attachmentIds,
     });
@@ -703,6 +706,7 @@ export const wsRoutes = new Elysia().ws("/ws", {
         {
           parentMessageId: event.parentMessageId ?? null,
           alsoSendToConversation: event.alsoSendToConversation,
+          quote: event.quote,
         },
       );
     } else if (event.type === "typing") {

@@ -50,6 +50,7 @@
     "elysia": "^1.2.0",
     "file-type": "^21.3.4",
     "ioredis": "^5.10.1",
+    "mdast-util-from-markdown": "2.0.3",
     "nodemailer": "^6.9.0",
     "pg": "8.23.1",
     "pg-boss": "12.38.0",

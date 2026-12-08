@@ -5,13 +5,11 @@ import {
   parseMessageSearchTerms,
   resolveBotAppearance,
   scoreBestSearchMatch,
-  type ChatMessage,
   type MessageContext,
   type MessageSearchHit,
   type MessageSearchPage,
   type SearchDestination,
 } from "@thechat/shared";
-import { attachmentsByMessageIds } from "../attachments/public";
 import { db } from "../db";
 import {
   bots,
@@ -24,10 +22,9 @@ import {
   workspaces,
 } from "../db/schema";
 import { withSpan } from "../observability";
+import { quotesForMessages } from "./message-quotes";
 import { ServiceError } from "./errors";
-import { messageReactionsByMessageIds } from "./message-reactions";
-import { canUserAccessAttachments, publicMessageColumns, toChatMessage } from "./messages";
-import { threadSummariesForRows } from "./message-threads";
+import { canUserAccessAttachments, hydrateMessages, publicMessageColumns } from "./messages";
 
 export const MESSAGE_SEARCH_DEFAULT_LIMIT = 20;
 export const MESSAGE_SEARCH_MAX_LIMIT = 50;
@@ -297,6 +294,8 @@ export async function searchMessages(
           content: messages.content,
           createdAt: messages.createdAt,
           editedAt: messages.editedAt,
+          quoteSourceId: messages.quoteSourceId,
+          quoteSelectionHash: messages.quoteSelectionHash,
           createdAtKey: sql<string>`${messages.createdAt}::text`,
           senderName: users.name,
           senderType: users.type,
@@ -324,6 +323,7 @@ export async function searchMessages(
 
       const page = rows.slice(0, limit);
       span.setAttribute("search.results", page.length);
+      const quotes = await quotesForMessages(page);
       const results: MessageSearchHit[] = page.map((row) => {
         const conversation = accessible.get(row.conversationId)!;
         return {
@@ -341,6 +341,7 @@ export async function searchMessages(
           senderName: row.senderName,
           senderType: row.senderType,
           editedAt: row.editedAt?.toISOString() ?? null,
+          quote: quotes.get(row.id) ?? null,
           snippet: messageSnippet(row.content, terms),
           createdAt: row.createdAt.toISOString(),
         };
@@ -624,14 +625,7 @@ export async function getMessageContext(
       targetRow,
       ...newer.slice(0, afterCount),
     ];
-    const ids = rows.map((row) => row.id);
-    const [attachmentMap, reactionMap, threadMap] = await Promise.all([
-      canUserAccessAttachments(db, userId).then((allowed) =>
-        allowed ? attachmentsByMessageIds(ids) : new Map<string, NonNullable<ChatMessage["attachments"]>>(),
-      ),
-      messageReactionsByMessageIds(ids, userId),
-      threadSummariesForRows(rows),
-    ]);
+    const hydrated = await hydrateMessages(rows, userId, await canUserAccessAttachments(db, userId));
     return {
       conversation: {
         id: conversation.id,
@@ -645,14 +639,7 @@ export async function getMessageContext(
       threadTitle: thread[0]?.title ?? null,
       ...(replyRootId ? { replyRootId } : {}),
       targetMessageId: target.id,
-      messages: rows.map((row) =>
-        toChatMessage(
-          row,
-          attachmentMap.get(row.id) ?? [],
-          reactionMap.get(row.id) ?? [],
-          threadMap.get(row.id),
-        ),
-      ),
+      messages: hydrated,
       hasOlder: older.length > beforeCount,
       hasNewer: newer.length > afterCount,
     };

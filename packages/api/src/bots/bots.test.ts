@@ -2702,6 +2702,7 @@ describe("Bots: runtime state", () => {
       expect(claimRes.status).toBe(200);
       expect(claimRes.body.events).toHaveLength(1);
       expect(claimRes.body.events[0]).not.toHaveProperty("instructions");
+      expect(claimRes.body.events[0]).not.toHaveProperty("quote");
       return {
         messageId: sendRes.body.id as string,
         invocationId: claimRes.body.events[0].invocationId as string,
@@ -4028,6 +4029,7 @@ describe("Bots: runtime state", () => {
       );
       expect(delivery.payload.type).toBe("thechat.hermes_platform.event");
       expect(delivery.payload.event.text).toBe("Handle this over the platform webhook");
+      expect(delivery.payload.event).not.toHaveProperty("quote");
       expect(delivery.payload.event).not.toHaveProperty("instructions");
       expect(delivery.payload.event.bot.id).toBe(botRes.body.id);
       const invocation = await waitForResult(async () => {
@@ -4366,6 +4368,7 @@ describe("Bots: @mention webhook", () => {
     expect(receivedPayload.message.content).toBe(
       "Hey @WebhookBot what do you think?"
     );
+    expect(receivedPayload.message.quote).toBeNull();
     expect(receivedPayload.bot.name).toBe("WebhookBot");
     expect(receivedPayload.conversation).toBeDefined();
     expect(receivedPayload.workspace).toBeDefined();
@@ -4383,6 +4386,117 @@ describe("Bots: @mention webhook", () => {
       .update(signedContent)
       .digest("hex");
     expect(receivedHeaders["x-webhook-signature"]).toBe(expectedSignature);
+  });
+});
+
+describe("Bots: quote delivery", () => {
+  test("a webhook mention carries the whole quoted message separately from its content", async () => {
+    const webhook = startWebhookServer();
+    try {
+      const human = await registerUser("QuoteWebhookOwner");
+      const { workspaceId, channelId } = await createWorkspaceWithGeneralChannel(human.token, "Webhook quotes");
+      const bot = await createBot(human.token, "QuoteWebhookBot", webhook.url);
+      expect(bot.status).toBe(200);
+      await addBotToWorkspace(bot.body.id, workspaceId, human.token);
+
+      const text = "The review starts on Thursday.";
+      const source = await req("POST", `/messages/${channelId}`, { content: text }, human.token);
+      expect(source.status).toBe(200);
+      const content = "@QuoteWebhookBot what should we prepare?";
+      const reply = await req("POST", `/messages/${channelId}`, {
+        content, quote: { messageId: source.body.id },
+      }, human.token);
+      expect(reply.status).toBe(200);
+      await startBotWorkerForTest();
+      const delivered = await waitForResult(async () =>
+        webhook.requests.find(r => r.payload.message?.id === reply.body.id), "quoted webhook mention");
+      expect(delivered.payload.message.content).toBe(content);
+      expect(delivered.payload.message.quote).toEqual({
+        text, messageId: source.body.id, senderId: human.user.id, senderName: human.user.name,
+      });
+    } finally {
+      webhook.stop();
+    }
+  });
+
+  test("Hermes polling attributes only a selection supported by the quoted message", async () => {
+    const { human, botRes, conversationId } = await createHermesInteractionFixture("QuotePoll");
+    const source = await req("POST", "/hermes-platform/messages", {
+      conversationId, content: "The review starts **on** [Thursday](https://internal.invalid/secret).",
+    }, botRes.body.apiKey);
+    expect(source.status).toBe(200);
+    const messageId = source.body.messageId;
+    const prompt = "Can we reschedule?";
+    for (const [text, attributed] of [["on Thursday", true], ["on Saturday", false], ["internal.invalid/secret", false]] as const) {
+      const reply = await req("POST", `/messages/${conversationId}`, {
+        content: prompt, quote: { messageId, text },
+      }, human.token);
+      expect(reply.status).toBe(200);
+      await waitForResult(async () => (await invocationsForMessage(reply.body.id))[0], "queued quoted reply");
+      const claim = await req("GET", "/hermes-platform/events?limit=1", undefined, botRes.body.apiKey);
+      expect(claim.status).toBe(200);
+      expect(claim.body.events).toHaveLength(1);
+      const [event] = claim.body.events;
+      expect(event.messageId).toBe(reply.body.id);
+      expect(event.text).toBe(prompt);
+      expect(event.quote).toEqual({
+        text, messageId, senderId: attributed ? botRes.body.userId : null,
+        senderName: attributed ? botRes.body.name : null,
+      });
+      const [row] = await db.select({ request: botInvocations.requestJson }).from(botInvocations)
+        .where(eq(botInvocations.id, event.invocationId));
+      expect(JSON.stringify(row.request)).not.toContain(text);
+    }
+  });
+
+  test("a Hermes webhook retry drops a deleted quote without changing the rest of the signed event", async () => {
+    let sourceDeleted!: () => void;
+    const deletionGate = new Promise<void>(resolve => { sourceDeleted = resolve; });
+    let attempts = 0;
+    const webhook = startWebhookServer(async () => {
+      if (++attempts <= 2) {
+        if (attempts === 2) await deletionGate;
+        return new Response("retry", { status: 503 });
+      }
+      return new Response("ok");
+    });
+    try {
+      const { human, botRes, conversationId, webhookSecret } = await createHermesInteractionFixture("QuoteRetry", webhook.url);
+      const text = "The old review date was Thursday.";
+      const source = await req("POST", "/hermes-platform/messages", { conversationId, content: text }, botRes.body.apiKey);
+      expect(source.status).toBe(200);
+      const messageId = source.body.messageId;
+      const reply = await req("POST", `/messages/${conversationId}`, {
+        content: "What is the new date?", quote: { messageId },
+      }, human.token);
+      expect(reply.status).toBe(200);
+      await startBotWorkerForTest();
+      const first = await waitForResult(async () => webhook.requests[0], "first quoted Hermes delivery");
+      expect(first.payload.event.messageId).toBe(reply.body.id);
+      const { quote, ...baseEvent } = first.payload.event;
+      expect(quote).toEqual({ text, messageId, senderId: botRes.body.userId, senderName: botRes.body.name });
+      const unchanged = await waitForResult(async () => webhook.requests[1], "Hermes retry with live quote", 15_000);
+      expect(unchanged.body).toBe(first.body);
+
+      // The inspector includes requestJson, including the worker's durable retry body.
+      const [row] = await db.select({ request: botInvocations.requestJson }).from(botInvocations)
+        .where(eq(botInvocations.id, baseEvent.invocationId));
+      expect(JSON.stringify(row.request)).not.toContain(text);
+      const deletion = await req("DELETE", `/messages/${conversationId}/${messageId}`, undefined, botRes.body.apiKey);
+      expect(deletion.status).toBe(200);
+      sourceDeleted();
+      const retry = await waitForResult(async () => webhook.requests[2], "Hermes retry after quote deletion", 15_000);
+      expect(retry.payload).toEqual({ ...first.payload, event: baseEvent });
+      for (const attempt of [first, unchanged, retry]) {
+        const timestamp = attempt.headers["x-webhook-timestamp"];
+        expect(attempt.headers["x-webhook-signature"]).toBe(
+          crypto.createHmac("sha256", webhookSecret!).update(`${timestamp}.${attempt.body}`).digest("hex"),
+        );
+      }
+    } finally {
+      sourceDeleted();
+      webhook.stop();
+    }
   });
 });
 
