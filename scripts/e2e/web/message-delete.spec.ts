@@ -40,6 +40,16 @@ async function openMoreMenu(page: Page, row: Locator) {
   return menu;
 }
 
+/**
+ * Escape closes the menu; its focus goes back to the More button only when
+ * the menu has gone (after its animation). Wait for that, or the returning
+ * keyboard focus re-activates this message's toolbar under the next hover.
+ */
+async function closeMenu(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+
 test('desktop: authors delete their own messages for everyone from More, live and after reload; nobody else can', async ({ page, browser, request }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Mouse and hover toolbar; the phone projects run the hold-sheet test below');
   test.setTimeout(120_000);
@@ -92,10 +102,10 @@ test('desktop: authors delete their own messages for everyone from More, live an
     // Alice's message, and the API refuses both ways.
     let menu = await openMoreMenu(bob, timelineRow(bob, target.id));
     await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message']);
-    await bob.keyboard.press('Escape');
+    await closeMenu(bob);
     menu = await openMoreMenu(page, timelineRow(page, bobNote.id));
     await expect(menu.getByRole('menuitem', { name: 'Delete message' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await closeMenu(page);
     expect(await deleteAs(request, f.channel.id, target.id, f.b.accessToken)).toBe(403);
     expect(await deleteAs(request, f.channel.id, bobNote.id, f.a.accessToken)).toBe(403);
 

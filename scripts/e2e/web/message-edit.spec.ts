@@ -42,6 +42,16 @@ async function openMoreMenu(page: Page, row: Locator) {
   return menu;
 }
 
+/**
+ * Escape closes the menu; its focus goes back to the More button only when
+ * the menu has gone (after its animation). Wait for that, or the returning
+ * keyboard focus re-activates this message's toolbar under the next hover.
+ */
+async function closeMenu(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+
 /** Replace the editor's whole text, as a user selecting all and typing. */
 async function retype(page: Page, editor: Locator, text: string) {
   await expect(editor).toBeFocused();
@@ -91,10 +101,10 @@ test('desktop: the author edits inline from More or with Up arrow; the other per
     // message or in Alice's on Bob's, and the API refuses both ways.
     let menu = await openMoreMenu(bob, timelineRow(bob, target.id));
     await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message']);
-    await bob.keyboard.press('Escape');
+    await closeMenu(bob);
     menu = await openMoreMenu(page, timelineRow(page, bobNote.id));
     await expect(menu.getByRole('menuitem', { name: 'Edit message' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await closeMenu(page);
     expect(await patchAs(request, f.channel.id, target.id, f.b.accessToken, 'Bob was here')).toBe(403);
     expect(await patchAs(request, f.channel.id, bobNote.id, f.a.accessToken, 'Alice was here')).toBe(403);
 
