@@ -354,8 +354,13 @@ describe("deletion in Hermes tasks", () => {
       botId, conversationId: dmId, threadId: taskId, triggerMessageId: prompt.id,
       adapterKind: "hermes", status: "running", startedAt: new Date(),
     }).returning({ id: botInvocations.id });
+    const draft = await ok("POST", "/hermes-platform/messages", {
+      invocationId: run.id, content: "Partial answer", platformMessageId: randomUUID(),
+    }, botToken);
+    expect((await remove(dmId, draft.messageId, botToken)).status).toBe(409);
     const body = { invocationId: run.id, content: "Discard this answer", platformMessageId: randomUUID(), complete: true };
     const answer = await ok("POST", "/hermes-platform/messages", body, botToken);
+    await expectDeleted(dmId, draft.messageId, botToken);
     const readRun = async () => (await db.select().from(botInvocations).where(eq(botInvocations.id, run.id)))[0];
     expect((await readRun()).responseJson?.output).toBe(body.content);
     await expectDeleted(dmId, answer.messageId, botToken);

@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, max, sql } from "drizzle-orm";
+import { and, count, eq, inArray, max, or, sql } from "drizzle-orm";
 import type { MessageDeletion } from "@thechat/shared";
 import { pendingChatJobs } from "../async/queue";
 import { queueMessageAttachmentDeletion } from "../attachments/message-deletion";
@@ -44,7 +44,11 @@ export async function deleteMessage(conversationId: string, messageId: string, u
       // Check dispatch first: a job can finish by creating an invocation.
       const [pending] = await pendingChatJobs(tx, conversationId, { messageIds: ids });
       const [active] = await tx.select({ id: botInvocations.id }).from(botInvocations)
-        .where(and(inArray(botInvocations.triggerMessageId, ids), botInvocationIsActive())).limit(1);
+        .where(and(or(
+          inArray(botInvocations.triggerMessageId, ids),
+          // The run can still write its last answer back into responseJson.
+          inArray(botInvocations.responseMessageId, ids),
+        ), botInvocationIsActive())).limit(1);
       if (pending || active) {
         throw new ServiceError("Wait for the bot to finish responding before deleting this message", 409);
       }
