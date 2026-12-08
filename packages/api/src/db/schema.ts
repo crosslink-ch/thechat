@@ -261,6 +261,11 @@ export const messages = pgTable(
      * creates no unread rows and only notifies people who opted in.
      */
     interim: boolean("interim").notNull().default(false),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    // Set on the first edit only. Preserve send retry and pending mention
+    // delivery semantics without retaining any previous message text.
+    originalBodyHash: varchar("original_body_hash", { length: 64 }),
+    originalMentionIds: uuid("original_mention_ids").array(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

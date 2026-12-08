@@ -288,6 +288,7 @@ export async function listUserDms(workspaceId: string, userId: string) {
         threadId: messages.threadId,
         senderId: messages.senderId,
         content: messages.content,
+        editedAt: messages.editedAt,
         createdAt: messages.createdAt,
         senderName: users.name,
       })
@@ -318,6 +319,7 @@ export async function listUserDms(workspaceId: string, userId: string) {
             senderId: lastMsg.senderId,
             senderName: lastMsg.senderName,
             content: lastMsg.content,
+            editedAt: lastMsg.editedAt?.toISOString() ?? null,
             attachments: lastMessageAttachments,
             createdAt: lastMsg.createdAt.toISOString(),
           }

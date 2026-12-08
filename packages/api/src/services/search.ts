@@ -26,7 +26,7 @@ import {
 import { withSpan } from "../observability";
 import { ServiceError } from "./errors";
 import { messageReactionsByMessageIds } from "./message-reactions";
-import { canUserAccessAttachments, toChatMessage } from "./messages";
+import { canUserAccessAttachments, publicMessageColumns, toChatMessage } from "./messages";
 import { threadSummariesForRows } from "./message-threads";
 
 export const MESSAGE_SEARCH_DEFAULT_LIMIT = 20;
@@ -296,6 +296,7 @@ export async function searchMessages(
           senderId: messages.senderId,
           content: messages.content,
           createdAt: messages.createdAt,
+          editedAt: messages.editedAt,
           createdAtKey: sql<string>`${messages.createdAt}::text`,
           senderName: users.name,
           senderType: users.type,
@@ -339,6 +340,7 @@ export async function searchMessages(
           senderId: row.senderId,
           senderName: row.senderName,
           senderType: row.senderType,
+          editedAt: row.editedAt?.toISOString() ?? null,
           snippet: messageSnippet(row.content, terms),
           createdAt: row.createdAt.toISOString(),
         };
@@ -537,24 +539,6 @@ export async function findDestinations(
 
 // -- Message context --
 
-const contextColumns = {
-  id: messages.id,
-  conversationId: messages.conversationId,
-  threadId: messages.threadId,
-  parentMessageId: messages.parentMessageId,
-  alsoSentToConversation: messages.alsoSentToConversation,
-  replyCount: messages.replyCount,
-  lastReplyAt: messages.lastReplyAt,
-  senderId: messages.senderId,
-  content: messages.content,
-  contentFormat: messages.contentFormat,
-  parts: messages.parts,
-  interim: messages.interim,
-  createdAt: messages.createdAt,
-  senderName: users.name,
-  senderType: users.type,
-};
-
 /**
  * The messages around one message, in the scope its conversation shows: a
  * Hermes DM shows one task (or General) at a time, everything else shows
@@ -606,21 +590,21 @@ export async function getMessageContext(
     const anchor = sql`(${target.createdAtKey}::timestamptz, ${target.id}::uuid)`;
     const [older, newer, [targetRow], thread] = await Promise.all([
       db
-        .select(contextColumns)
+        .select(publicMessageColumns)
         .from(messages)
         .innerJoin(users, eq(users.id, messages.senderId))
         .where(and(scope, sql`${position} < ${anchor}`))
         .orderBy(desc(messages.createdAt), desc(messages.id))
         .limit(beforeCount + 1),
       db
-        .select(contextColumns)
+        .select(publicMessageColumns)
         .from(messages)
         .innerJoin(users, eq(users.id, messages.senderId))
         .where(and(scope, sql`${position} > ${anchor}`))
         .orderBy(asc(messages.createdAt), asc(messages.id))
         .limit(afterCount + 1),
       db
-        .select(contextColumns)
+        .select(publicMessageColumns)
         .from(messages)
         .innerJoin(users, eq(users.id, messages.senderId))
         .where(eq(messages.id, target.id))

@@ -2711,6 +2711,7 @@ async function publishBotMessage(
       ...(message.parentMessageId && message.alsoSentToConversation
         ? { alsoSentToConversation: true as const }
         : {}),
+      editedAt: message.editedAt?.toISOString() ?? null,
       createdAt: message.createdAt.toISOString(),
     } as ChatMessage,
     conversationType,

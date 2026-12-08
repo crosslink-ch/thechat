@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import type {
   ConversationThreadPublic,
   TaskProjectPublic,
@@ -7,6 +7,8 @@ import type {
 import { db } from "../db";
 import {
   conversationParticipants,
+  conversations,
+  workspaceMembers,
   conversationThreads,
   taskProjects,
 } from "../db/schema";
@@ -64,7 +66,13 @@ export async function publishToConversation(
     const participants = await db
       .select({ userId: conversationParticipants.userId })
       .from(conversationParticipants)
-      .where(eq(conversationParticipants.conversationId, conversationId));
+      .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
+      .leftJoin(workspaceMembers, and(
+        eq(workspaceMembers.workspaceId, conversations.workspaceId),
+        eq(workspaceMembers.userId, conversationParticipants.userId),
+      ))
+      .where(and(eq(conversationParticipants.conversationId, conversationId),
+        or(isNull(conversations.workspaceId), isNotNull(workspaceMembers.userId))));
     await publishWsEventToUsers(
       participants.map((participant) => participant.userId),
       event,
