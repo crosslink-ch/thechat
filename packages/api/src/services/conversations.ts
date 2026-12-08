@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
+  DEFAULT_TASK_TITLE,
   normalizeChannelTitle,
   resolveBotAppearance,
   type ConversationThreadGroups,
@@ -1192,7 +1193,7 @@ async function requireBotParticipant(conversationId: string, botId: string) {
 
 function normalizeThreadTitle(title: string | null | undefined) {
   const normalized = title?.trim().replace(/\s+/g, " ");
-  if (!normalized) return "New task";
+  if (!normalized) return DEFAULT_TASK_TITLE;
   return normalized.slice(0, 255);
 }
 

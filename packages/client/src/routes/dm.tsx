@@ -10,7 +10,7 @@ import {
   submitHermesVaultUnlock,
   submitHermesSecureInput,
 } from "../hooks/useBotRuntime";
-import type { BotAppearance } from "@thechat/shared";
+import { DEFAULT_TASK_TITLE, taskTitleFromMessage, type BotAppearance } from "@thechat/shared";
 import { useConversationThreads } from "../hooks/useConversationThreads";
 import { useTaskProjects } from "../hooks/useTaskProjects";
 import { useConversationDetail } from "../hooks/useConversationDetail";
@@ -484,7 +484,7 @@ export function DmRoute() {
       const text = messageText(content);
       if (!parseHermesSlashCommand(text) && isAutoNamedThread(activeThread)) {
         try {
-          await renameThread(threadId, titleFromMessage(text));
+          await renameThread(threadId, taskTitleFromMessage(text));
         } catch (error) {
           console.error("Failed to rename Hermes task thread", error);
         }
@@ -512,7 +512,7 @@ export function DmRoute() {
         botId: otherParticipant?.bot?.id,
         ...(parseHermesSlashCommand(messageText(content))
           ? {}
-          : { title: titleFromMessage(messageText(content)) }),
+          : { title: taskTitleFromMessage(messageText(content)) }),
         ...(draftTaskProjectId ? { projectId: draftTaskProjectId } : {}),
       });
       const isCurrentDraft =
@@ -596,7 +596,7 @@ export function DmRoute() {
       ? loaded.find((thread) => thread.id === sourceThreadId) ?? null
       : null;
     const title = explicitTitle?.trim()
-      ? titleFromMessage(explicitTitle)
+      ? taskTitleFromMessage(explicitTitle)
       : nextBranchTitle(
           source?.title ?? null,
           childBranches(sourceThreadId, loaded).map((thread) => thread.title),
@@ -898,12 +898,6 @@ export function DmRoute() {
   );
 }
 
-function titleFromMessage(content: string) {
-  const normalized = content.trim().replace(/\s+/g, " ");
-  if (!normalized) return "New task";
-  return normalized.length > 48 ? `${normalized.slice(0, 45)}...` : normalized;
-}
-
 function isAutoNamedThread(thread: { title: string } | null | undefined) {
-  return thread?.title.trim() === "New task";
+  return thread?.title.trim() === DEFAULT_TASK_TITLE;
 }

@@ -2,6 +2,7 @@ import type { BotAppearance } from "./bot-avatars";
 
 export * from "./bot-avatars";
 export * from "./channels";
+export * from "./task-title";
 export * from "./secure-input";
 export * from "./search";
 export * from "./message-parts";

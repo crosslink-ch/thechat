@@ -22,6 +22,7 @@ import {
   workspaces,
 } from "../db/schema";
 import { inviteRoutes } from "../invites";
+import { getRealtimeBus, type RealtimeEvent } from "../realtime";
 import { searchRoutes } from "../search";
 import { workspaceRoutes } from "../workspaces";
 import { messageRoutes } from "./index";
@@ -356,15 +357,16 @@ test("both private-channel sessions receive the removal and the new summary", as
   }
 });
 
-async function hermesTask() {
+async function hermesTask(title = "Review") {
   const { owner, author, workspaceId } = await fixture();
   const bot = await ok("POST", "/bots/create", { name: "Task bot", kind: "hermes", workspaceId }, owner.token);
   userIds.push(bot.userId);
   const dm = await ok("POST", "/conversations/dm", { workspaceId, otherUserId: bot.userId }, author.token);
-  const task = await ok("POST", `/conversations/threads/${dm.id}`, { title: "Review", botId: bot.id }, author.token);
+  const task = await ok("POST", `/conversations/threads/${dm.id}`, { title, botId: bot.id }, author.token);
   return {
     author,
     botToken: bot.apiKey as string,
+    botUserId: bot.userId as string,
     botId: bot.id as string,
     dmId: dm.id as string,
     taskId: task.id as string,
@@ -381,6 +383,67 @@ async function finishDispatch(messageId: string) {
 }
 
 describe("deletion in Hermes tasks", () => {
+  test("deleting the naming prompt removes its title from the task list, search and realtime", async () => {
+    const title = "Umbrella forecast";
+    const { author, botToken, botUserId, dmId, taskId } = await hermesTask(title);
+    const prompt = await send(dmId, author.token, "Umbrella\n  forecast", { threadId: taskId });
+    const kept = await send(dmId, botToken, "Weather report", { threadId: taskId });
+    const list = async () => (await ok("GET", `/conversations/threads/${dmId}`, undefined, botToken)).items;
+    const search = async () => (await ok("GET", "/search/destinations?q=Umbrella&kinds=task", undefined, author.token)).destinations;
+    expect(await list()).toMatchObject([{ id: taskId, title }]);
+    expect(await search()).toMatchObject([{ threadId: taskId, title }]);
+    expect((await remove(dmId, prompt.id, author.token)).status).toBe(409);
+    expect(await list()).toMatchObject([{ id: taskId, title }]);
+    await finishDispatch(prompt.id);
+
+    const received = Promise.withResolvers<RealtimeEvent>();
+    const unsubscribe = await getRealtimeBus().subscribe((envelope) => {
+      if (envelope.event.type === "conversation_thread_updated" && envelope.event.thread.id === taskId) {
+        received.resolve(envelope);
+      }
+    });
+    try {
+      await expectDeleted(dmId, prompt.id, author.token);
+      const tasks = await list();
+      expect(tasks).toMatchObject([{ id: taskId, title: "New task" }]);
+      expect(await search()).toEqual([]);
+      expect(await storedIds(dmId)).toEqual([kept.id]);
+      const update = await received.promise;
+      expect(update.targetUserIds.sort()).toEqual([author.id, botUserId].sort());
+      expect(update.event).toEqual({ type: "conversation_thread_updated", conversationId: dmId, thread: tasks[0] });
+    } finally {
+      await unsubscribe();
+    }
+  });
+
+  test("only the first human prompt can clear its truncated title", async () => {
+    const prefix = "0123456789".repeat(4) + "abcde";
+    const title = `${prefix}...`;
+    const { author, botToken, dmId, taskId } = await hermesTask(title);
+    const task = () => ok("GET", `/conversations/threads/${dmId}/${taskId}`, undefined, author.token);
+    const intro = await send(dmId, botToken, title, { threadId: taskId });
+    const first = await send(dmId, author.token, `${prefix} first prompt`, { threadId: taskId });
+    const later = await send(dmId, author.token, `${prefix} later prompt`, { threadId: taskId });
+    await finishDispatch(first.id);
+    await finishDispatch(later.id);
+    await expectDeleted(dmId, later.id, author.token);
+    expect((await task()).title).toBe(title);
+    await expectDeleted(dmId, intro.id, botToken);
+    expect((await task()).title).toBe(title);
+    await expectDeleted(dmId, first.id, author.token);
+    expect((await task()).title).toBe("New task");
+  });
+
+  test("deleting the first prompt preserves a chosen task title", async () => {
+    const { author, dmId, taskId } = await hermesTask("Review");
+    const first = await send(dmId, author.token, "Review", { threadId: taskId });
+    await finishDispatch(first.id);
+    await ok("PATCH", `/conversations/threads/${dmId}`, { threadId: taskId, title: "Keep this name" }, author.token);
+    await expectDeleted(dmId, first.id, author.token);
+    const task = await ok("GET", `/conversations/threads/${dmId}/${taskId}`, undefined, author.token);
+    expect(task.title).toBe("Keep this name");
+  });
+
   test("a bot's hard-deleted final answer leaves no output in the run and cannot be replayed", async () => {
     const { author, botToken, botId, dmId, taskId } = await hermesTask();
     const prompt = await send(dmId, author.token, "Send your answer", { threadId: taskId });
