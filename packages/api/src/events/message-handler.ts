@@ -25,6 +25,32 @@ export function createChatMessageSentHandler(): DomainEventHandler<ChatMessageSe
     version: CHAT_MESSAGE_SENT_EVENT_VERSION,
     parse: parseChatMessageSentV1,
     async handle(event) {
+      const [message] = await db
+        .select({
+          id: messages.id,
+          content: messages.content,
+          conversationId: messages.conversationId,
+          threadId: messages.threadId,
+          senderId: messages.senderId,
+          senderName: users.name,
+          createdAt: messages.createdAt,
+        })
+        .from(messages)
+        .innerJoin(users, eq(messages.senderId, users.id))
+        .where(eq(messages.id, event.payload.messageId))
+        .limit(1);
+
+      if (!message) {
+        // Deletion can commit before the durable send event is consumed.
+        logDomainEvent("info", "domain_event.message_missing", event);
+        return;
+      }
+      if (message.conversationId !== event.payload.conversationId) {
+        throw new PermanentDomainEventError(
+          `Message ${message.id} belongs to ${message.conversationId}, not ${event.payload.conversationId}`,
+        );
+      }
+
       // Idempotent per message, so a redelivered event never notifies twice. A
       // scheduling failure retries the event like any other side effect.
       await schedulePushNotifications({
@@ -50,33 +76,6 @@ export function createChatMessageSentHandler(): DomainEventHandler<ChatMessageSe
           automationDepth: event.payload.automationDepth,
         });
         return;
-      }
-
-      const [message] = await db
-        .select({
-          id: messages.id,
-          content: messages.content,
-          conversationId: messages.conversationId,
-          threadId: messages.threadId,
-          senderId: messages.senderId,
-          senderName: users.name,
-          createdAt: messages.createdAt,
-        })
-        .from(messages)
-        .innerJoin(users, eq(messages.senderId, users.id))
-        .where(eq(messages.id, event.payload.messageId))
-        .limit(1);
-
-      if (!message) {
-        logDomainEvent("error", "domain_event.message_missing", event);
-        throw new PermanentDomainEventError(
-          `Message ${event.payload.messageId} does not exist`,
-        );
-      }
-      if (message.conversationId !== event.payload.conversationId) {
-        throw new PermanentDomainEventError(
-          `Message ${message.id} belongs to ${message.conversationId}, not ${event.payload.conversationId}`,
-        );
       }
 
       const attachmentMap = await attachmentsByMessageIds([message.id]);

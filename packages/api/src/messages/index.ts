@@ -11,6 +11,7 @@ import {
   setThreadFollowing,
 } from "../services/messages";
 import { publishWsEventToUsers } from "../realtime";
+import { deleteMessage } from "../services/message-deletion";
 import { setMessageReaction } from "../services/message-reactions";
 import {
   messageBodyFields,
@@ -104,6 +105,19 @@ export const messageRoutes = new Elysia({ prefix: "/messages" })
       }
     },
   )
+
+  .delete("/:conversationId/:messageId", async ({ params, user, set }) => {
+    if (!z.string().uuid().safeParse(params.conversationId).success ||
+        !z.string().uuid().safeParse(params.messageId).success) {
+      set.status = 400;
+      return { error: "Invalid conversation or message ID" };
+    }
+    try {
+      return await deleteMessage(params.conversationId, params.messageId, user.id);
+    } catch (error) {
+      return serviceErrorResponse(error, set);
+    }
+  })
 
   // One reply thread: its root, newest replies and follow state.
   .get("/:conversationId/threads/:rootMessageId", async ({ params, query, user, set }) => {

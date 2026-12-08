@@ -19,6 +19,7 @@ import {
   conversationParticipants,
   conversationThreads,
   conversations,
+  deletedMessageKeys,
   messageAttachments,
   messages,
   messageThreadFollowers,
@@ -343,7 +344,8 @@ export async function sendMessage(
             userId,
             clientMessageId,
           );
-          if (!raced) throw new Error("Failed to resolve idempotent message");
+          // A winning insert may already have been deleted before this read.
+          if (!raced) throw deletedMessageConflict();
           await assertIdempotentCommandMatches(tx, raced, {
             conversationId,
             threadId,
@@ -358,6 +360,8 @@ export async function sendMessage(
             duplicate: true,
           };
         }
+
+        await rejectRetiredSendKey(tx, userId, clientMessageId);
 
         await recordThreadReply(tx, inserted);
         await recordReplyAwareUnreads(tx, inserted);
@@ -694,6 +698,20 @@ export async function assertIdempotentCommandMatches(
       409,
     );
   }
+}
+
+function deletedMessageConflict() {
+  return new ServiceError("clientMessageId belongs to a deleted message", 409);
+}
+
+/** Run after winning the unique-key insert. A concurrent delete that freed
+ * the key has now committed, so its marker is visible under READ COMMITTED.
+ * Throwing rolls the new insert back before any event or notification. */
+export async function rejectRetiredSendKey(tx: DbTransaction, senderId: string, clientMessageId: string) {
+  const [retired] = await tx.select({ senderId: deletedMessageKeys.senderId })
+    .from(deletedMessageKeys)
+    .where(and(eq(deletedMessageKeys.senderId, senderId), eq(deletedMessageKeys.clientMessageId, clientMessageId)));
+  if (retired) throw deletedMessageConflict();
 }
 
 export async function findIdempotentMessage(

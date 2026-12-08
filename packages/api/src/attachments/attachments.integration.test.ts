@@ -51,6 +51,7 @@ import {
   validateAndPromoteAttachment,
 } from "./handler";
 import { ATTACHMENT_VALIDATION_REQUESTED } from "./events";
+import { createS3ObjectStoreFromEnv } from "./s3-object-store";
 import {
   reserveAttachment,
   setAttachmentObjectStoreForTests,
@@ -217,6 +218,92 @@ async function workspaceWithMembers(
 }
 
 describe("attachment lifecycle", () => {
+  // Source the running scripts/e2e/web/stack.sh environment for this case:
+  // its worker consumes the real pg-boss jobs against its versioned S3 bucket.
+  test.skipIf(process.env.THECHAT_E2E_RUN_ID !== "web-e2e")(
+    "message deletion removes root and reply file versions from storage",
+    async () => {
+      expect(process.env.ATTACHMENT_S3_ENDPOINT).toBe("http://127.0.0.1:19000");
+      expect(process.env.ATTACHMENT_S3_PUBLIC_ENDPOINT || "").toBe("");
+      const s3 = createS3ObjectStoreFromEnv();
+      const author = await register("File deletion author");
+      const member = await register("File deletion replier");
+      const { conversationId } = await workspaceWithMembers(author, member);
+      const messagePath = `/messages/${conversationId}`;
+
+      async function waitForStatus(id: string, expected: "ready" | "deleted") {
+        const deadline = Date.now() + 15_000;
+        for (;;) {
+          const [row] = await db.select().from(attachments).where(eq(attachments.id, id));
+          if (row?.status === expected) return row;
+          if (Date.now() >= deadline) {
+            throw new Error(`Attachment ${id}: expected ${expected}, got ${row?.status}`);
+          }
+          await Bun.sleep(100);
+        }
+      }
+
+      async function attach(fileName: string, token: string, parentMessageId?: string) {
+        const bytes = Buffer.from(`Contents of ${fileName}`);
+        const reservation = await request("POST", "/attachments", {
+          conversationId, fileName, mediaType: "text/plain", sizeBytes: bytes.length,
+          checksumSha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+        }, token);
+        expect(reservation.status).toBe(200);
+        const { attachment, upload } = reservation.body;
+        expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes })).status).toBe(200);
+        expect((await request("POST", `/attachments/${attachment.id}/complete`, {}, token)).status).toBe(200);
+        const row = await waitForStatus(attachment.id, "ready");
+        if (!row.cleanKey || !row.cleanVersionId || !row.quarantineVersionId) {
+          throw new Error("Ready attachment is missing pinned versions");
+        }
+        const versions = [
+          { key: row.cleanKey, versionId: row.cleanVersionId },
+          { key: row.quarantineKey, versionId: row.quarantineVersionId },
+        ];
+        for (const version of versions) {
+          expect((await s3.headObject(version))?.versionId).toBe(version.versionId);
+        }
+        const sent = await request("POST", messagePath, {
+          content: "", attachmentIds: [row.id], parentMessageId,
+        }, token);
+        expect(sent.status).toBe(200);
+        expect(sent.body.attachments[0].id).toBe(row.id);
+        return { id: row.id, messageId: sent.body.id as string, versions };
+      }
+
+      setAttachmentObjectStoreForTests(s3);
+      try {
+        const root = await attach("root.txt", author.token);
+        const reply = await attach("reply.txt", member.token, root.messageId);
+        const keep = await attach("other.txt", author.token);
+
+        expect((await request("DELETE", `${messagePath}/${root.messageId}`, undefined, author.token)).status).toBe(200);
+        for (const file of [root, reply]) {
+          const download = await request("GET", `/attachments/${file.id}/download`, undefined, member.token);
+          expect(download.status).toBe(409);
+          await waitForStatus(file.id, "deleted");
+          for (const version of file.versions) expect(await s3.headObject(version)).toBeNull();
+        }
+        const bindings = await db.select({ id: messageAttachments.attachmentId })
+          .from(messageAttachments)
+          .where(inArray(messageAttachments.attachmentId, [root.id, reply.id, keep.id]));
+        expect(bindings).toEqual([{ id: keep.id }]);
+        for (const version of keep.versions) {
+          expect((await s3.headObject(version))?.versionId).toBe(version.versionId);
+        }
+      } finally {
+        setAttachmentObjectStoreForTests(store);
+        const remaining = await db.select().from(attachments).where(eq(attachments.conversationId, conversationId));
+        for (const row of remaining) {
+          if (row.cleanKey && row.cleanVersionId) await s3.deleteObject({ key: row.cleanKey, versionId: row.cleanVersionId });
+          if (row.quarantineVersionId) await s3.deleteObject({ key: row.quarantineKey, versionId: row.quarantineVersionId });
+        }
+      }
+    },
+    90_000,
+  );
+
   test("removal-first serialization rejects stale attachment reservations", async () => {
     const owner = await register("Attachment race owner");
     const member = await register("Attachment race member");

@@ -5,7 +5,7 @@ import {
   type JobWithMetadata,
   type Queue,
 } from "pg-boss";
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { Pool } from "pg";
 import { log } from "../logging";
@@ -290,13 +290,14 @@ export async function replayDeadJob(queue: string, id: string) {
 export async function pendingChatJobs(
   tx: Executor,
   conversationId: string,
-  threadId?: string,
+  scope: { threadId?: string; messageIds?: string[] } = {},
 ) {
   return tx.execute(sql`select id from pgboss.job where name=${QUEUES.chat} and singleton_key=${conversationId}
     and state in ('created','retry','active')
     and jsonb_typeof(data->'payload'->'targetBotIds')='array'
     and jsonb_array_length(data->'payload'->'targetBotIds') > 0
-    ${threadId ? sql`and data->'payload'->>'messageId' in (select id::text from messages where thread_id=${threadId})` : sql``}
+    ${scope.threadId ? sql`and data->'payload'->>'messageId' in (select id::text from messages where thread_id=${scope.threadId})` : sql``}
+    ${scope.messageIds ? sql`and ${inArray(sql`data->'payload'->>'messageId'`, scope.messageIds)}` : sql``}
     limit 1`);
 }
 export type QueueJob<T = object> = JobWithMetadata<T>;
