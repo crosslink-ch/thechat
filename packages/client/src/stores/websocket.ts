@@ -198,6 +198,15 @@ function doConnect() {
         rootMessageId: event.rootMessageId,
         following: event.following,
       });
+    } else if (event.type === "message_deleted") {
+      wsEvents.emit("ws:message_deleted", {
+        conversationId: event.conversationId,
+        messageId: event.messageId,
+        deletedMessageIds: event.deletedMessageIds ?? [event.messageId],
+        threadId: event.threadId ?? null,
+        parentMessageId: event.parentMessageId ?? null,
+        rootThread: event.rootThread ?? null,
+      });
     } else if (event.type === "message_reactions_updated") {
       wsEvents.emit("ws:message_reactions_updated", {
         conversationId: event.conversationId,

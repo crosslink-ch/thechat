@@ -22,6 +22,7 @@ import { registerGlobalWsHandlers } from "../lib/ws-global-handlers";
 import { createCommands, useCommandsStore } from "../commands";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Toaster } from "../components/Toast";
+import { DeleteMessageDialogHost } from "../components/DeleteMessageDialog";
 import { useCtrlWheelZoom } from "../hooks/useCtrlWheelZoom";
 import { registerSearchNavigator } from "../lib/search-navigation";
 import { registerSearchDirectoryInvalidation, useSearchDirectoryStore } from "../stores/search-directory";
@@ -128,6 +129,7 @@ export function RootView({ authLoading, authenticated, routeKey = "" }: RootView
           <ChannelModal />
           <ChannelDetailsModal />
           <HermesBotModal />
+          <DeleteMessageDialogHost />
         </>
       )}
       <PlatformUpdateToast />

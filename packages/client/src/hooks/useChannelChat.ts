@@ -11,10 +11,12 @@ import {
 import type {
   AuthUser,
   ChatMessage,
+  MessageDeletion,
   MessageReactionSummary,
   MessageThreadSummary,
 } from "@thechat/shared";
 import { api } from "../lib/api";
+import { isDeletedMessage, withoutDeletedMessages } from "../lib/deleted-messages";
 import { sessionGeneration } from "../lib/session-boundary";
 import { useAuthStore } from "../stores/auth";
 import { recordRecentReaction } from "../stores/recent-reactions";
@@ -127,6 +129,10 @@ export function cacheIncomingMessage(
   clientMessageId?: string,
   rootThread?: MessageThreadSummary,
 ) {
+  // A late echo of a deleted message, or of a reply in a deleted thread
+  // (its root summary is out of date too).
+  if (isDeletedMessage(message.id)) return;
+  if (message.parentMessageId && isDeletedMessage(message.parentMessageId)) return;
   if (message.parentMessageId && rootThread) {
     cacheRootThreadSummary(queryClient, message.conversationId, message.parentMessageId, rootThread);
   }
@@ -148,6 +154,50 @@ export function cacheIncomingMessage(
       appendMessageToWindow(previous, message),
     );
   }
+}
+
+/**
+ * Take deleted messages out of every cached timeline of their conversation
+ * (all, General, each task) and give a surviving thread root its new reply
+ * summary, or none when its last reply went.
+ */
+export function removeDeletedTimelineMessages(
+  queryClient: QueryClient,
+  deletion: MessageDeletion,
+  ids: ReadonlySet<string>,
+) {
+  queryClient.setQueriesData<MessageWindow>(
+    { queryKey: ["messages", deletion.conversationId] },
+    (previous) => {
+      if (!previous?.pages) return previous;
+      let changed = false;
+      const pages = previous.pages.map((page) => {
+        let pageChanged = false;
+        const messages = page.messages.flatMap((message) => {
+          if (ids.has(message.id)) {
+            pageChanged = true;
+            return [];
+          }
+          if (deletion.parentMessageId && message.id === deletion.parentMessageId) {
+            pageChanged = true;
+            return [withThreadSummary(message, deletion.rootThread)];
+          }
+          return [message];
+        });
+        if (!pageChanged) return page;
+        changed = true;
+        return { ...page, messages };
+      });
+      return changed ? { ...previous, pages } : previous;
+    },
+  );
+}
+
+export function withThreadSummary(message: ChatMessage, summary: MessageThreadSummary | null) {
+  if (summary) return { ...message, thread: summary };
+  const next = { ...message };
+  delete next.thread;
+  return next;
 }
 
 export function cacheMessageReactions(
@@ -401,7 +451,7 @@ async function fetchMessages(
     throw new Error(edenErrorMessage(error, "Failed to load messages"));
   }
 
-  return Array.isArray(data) ? (data as ChatMessage[]) : [];
+  return Array.isArray(data) ? withoutDeletedMessages(data as ChatMessage[]) : [];
 }
 
 async function fetchMessagePage(
@@ -422,7 +472,7 @@ async function fetchMessagePage(
       throw new Error(edenErrorMessage(error, "Failed to load messages"));
     }
     return {
-      messages: data.messages,
+      messages: withoutDeletedMessages(data.messages),
       hasOlder: data.messages.length === MESSAGE_PAGE_SIZE,
       taskReadSnapshot: { ...owner, conversationId, threadId, messageIds: data.unreadMessageIds },
     };
@@ -512,6 +562,19 @@ export function useChannelChat({
     (msg: ChatMessage, clientMessageId?: string) => {
       if (msg.conversationId !== conversationId) return;
       if (isThreadOnlyReply(msg)) return;
+      if (isDeletedMessage(msg.id)) {
+        // The send's answer came after the message was deleted: drop the
+        // pending copy instead of bringing the message back.
+        if (clientMessageId) pendingSendsRef.current.delete(clientMessageId);
+        setLocalSentMessages((previous) =>
+          previous.filter(
+            (local) =>
+              local.message.id !== msg.id &&
+              (!clientMessageId || local.clientMessageId !== clientMessageId),
+          ),
+        );
+        return;
+      }
       associateClientMessageId(msg, clientMessageId);
       if (clientMessageId) {
         pendingSendsRef.current.delete(clientMessageId);
@@ -819,9 +882,20 @@ export function useChannelChat({
       setSendError(message);
     };
 
+    // A sent message kept here until history catches up can be deleted.
+    const onMessageDeleted = (deletion: WsEvents["ws:message_deleted"]) => {
+      if (deletion.conversationId !== conversationId) return;
+      setLocalSentMessages((previous) => {
+        const kept = previous.filter((local) => !isDeletedMessage(local.message.id));
+        return kept.length === previous.length ? previous : kept;
+      });
+    };
+
     wsEvents.on("ws:message_error", onMessageError);
+    wsEvents.on("ws:message_deleted", onMessageDeleted);
     return () => {
       wsEvents.off("ws:message_error", onMessageError);
+      wsEvents.off("ws:message_deleted", onMessageDeleted);
     };
   }, [conversationId]);
 
@@ -836,6 +910,7 @@ export function useChannelChat({
     const confirmedInScope = localSentMessages.filter(
       (local) =>
         local.confirmed &&
+        !isDeletedMessage(local.message.id) &&
         local.message.conversationId === conversationId &&
         messageBelongsToScope(local.message, threadId, unthreadedOnly),
     );
@@ -999,6 +1074,7 @@ function appendVisibleLocalMessages(
   let next = messages;
   for (const local of localMessages) {
     if (local.message.conversationId !== conversationId) continue;
+    if (isDeletedMessage(local.message.id)) continue;
     if (!messageBelongsToScope(local.message, threadId, unthreadedOnly))
       continue;
     if (

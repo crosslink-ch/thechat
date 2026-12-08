@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type {
+  ChatMessage,
   BotInvocationProgressEventPublic,
   BotInvocationPublic,
   BotRequestPublic,
@@ -8,6 +9,8 @@ import type {
   WorkspaceWithDetails,
 } from "@thechat/shared";
 import { registerGlobalWsHandlers } from "./ws-global-handlers";
+import { cacheIncomingThreadReply, messageThreadQueryKey } from "../hooks/useMessageThread";
+import { useThreadPanelStore } from "../stores/thread-panel";
 import { wsEvents } from "./ws-events";
 import { fireNotification } from "./notifications";
 import { useAuthStore } from "../stores/auth";
@@ -91,6 +94,78 @@ describe("registerGlobalWsHandlers", () => {
       activeWorkspace: structuredClone(baseWorkspace),
       loading: false,
     });
+  });
+
+  it("a deletion leaves every cache it is in, closes its open thread and cannot come back late", () => {
+    const client = new QueryClient();
+    const at = "2026-12-08T09:00:00.000Z";
+    const msg = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+      id, conversationId: "conv-1", threadId: null, senderId: "u-bob", senderName: "Bob",
+      senderType: "human", content: id, createdAt: at, ...extra,
+    });
+    const summary = (replyCount: number) => ({ replyCount, lastReplyAt: at, participants: [] });
+    const timeline = () => [
+      msg("kept-root", { thread: summary(2) }),
+      msg("gone-root", { thread: summary(1) }),
+      msg("gone-reply-in-timeline", { parentMessageId: "gone-root", alsoSentToConversation: true }),
+      msg("kept"),
+    ];
+    for (const scope of ["all", "general", "task-1"]) {
+      client.setQueryData(["messages", "conv-1", scope], { pageParams: [null], pages: [{ messages: timeline(), hasOlder: false }] });
+    }
+    const threadPage = (rootId: string, replies: ChatMessage[], replyCount: number) => ({
+      pageParams: [null],
+      pages: [{ root: msg(rootId, { thread: summary(replyCount) }), replies, hasOlder: false, following: true, unreadMessageIds: [] }],
+    });
+    client.setQueryData(messageThreadQueryKey("conv-1", "gone-root"), threadPage("gone-root", [msg("gone-reply-in-timeline", { parentMessageId: "gone-root" })], 1));
+    client.setQueryData(
+      messageThreadQueryKey("conv-1", "kept-root"),
+      threadPage("kept-root", [msg("reply-a", { parentMessageId: "kept-root" }), msg("reply-b", { parentMessageId: "kept-root" })], 2),
+    );
+    client.setQueryData(["message-context", "kept"], { targetMessageId: "kept", messages: [msg("gone-root"), msg("kept")] });
+    useThreadPanelStore.getState().openThread("conv-1", "gone-root");
+    const cleanup = registerGlobalWsHandlers(vi.fn(), () => "/channel/conv-1", client);
+    const ids = (scope: string) =>
+      (client.getQueryData(["messages", "conv-1", scope]) as { pages: { messages: ChatMessage[] }[] }).pages[0]!.messages;
+    try {
+      // A thread's first message with its reply (also shown in the timeline).
+      wsEvents.emit("ws:message_deleted", {
+        conversationId: "conv-1", messageId: "gone-root", deletedMessageIds: ["gone-root", "gone-reply-in-timeline"],
+        threadId: null, parentMessageId: null, rootThread: null,
+      });
+      for (const scope of ["all", "general", "task-1"]) expect(ids(scope).map((m) => m.id)).toEqual(["kept-root", "kept"]);
+      expect(useThreadPanelStore.getState().openRootMessageId).toBeNull();
+      expect(client.getQueryData(messageThreadQueryKey("conv-1", "gone-root"))).toBeUndefined();
+      expect((client.getQueryData(["message-context", "kept"]) as { messages: ChatMessage[] }).messages.map((m) => m.id)).toEqual(["kept"]);
+      expect(useActivityStore.getState().fetchActivity).toHaveBeenCalled();
+      expect(useNotificationsStore.getState().fetchNotifications).toHaveBeenCalled();
+
+      // One reply: it leaves its thread and the root shows the new summary.
+      wsEvents.emit("ws:message_deleted", {
+        conversationId: "conv-1", messageId: "reply-b", deletedMessageIds: ["reply-b"],
+        threadId: null, parentMessageId: "kept-root", rootThread: summary(1),
+      });
+      expect(ids("all")[0]!.thread?.replyCount).toBe(1);
+      const thread = client.getQueryData(messageThreadQueryKey("conv-1", "kept-root")) as ReturnType<typeof threadPage>;
+      expect(thread.pages[0]!.replies.map((m) => m.id)).toEqual(["reply-a"]);
+      expect(thread.pages[0]!.root.thread?.replyCount).toBe(1);
+
+      // Late deliveries of deleted messages change nothing and notify nobody.
+      vi.mocked(useActivityStore.getState().handleIncomingMessage).mockClear();
+      wsEvents.emit("ws:new_message", { message: msg("gone-root"), conversationType: "group" });
+      wsEvents.emit("ws:new_message", {
+        message: msg("reply-b", { parentMessageId: "kept-root" }), conversationType: "group", rootThread: summary(2),
+      });
+      cacheIncomingThreadReply(client, msg("reply-b", { parentMessageId: "kept-root" }), summary(2));
+      expect(ids("all").map((m) => m.id)).toEqual(["kept-root", "kept"]);
+      expect(ids("all")[0]!.thread?.replyCount).toBe(1);
+      expect((client.getQueryData(messageThreadQueryKey("conv-1", "kept-root")) as ReturnType<typeof threadPage>).pages[0]!.replies.map((m) => m.id)).toEqual(["reply-a"]);
+      expect(useActivityStore.getState().handleIncomingMessage).not.toHaveBeenCalled();
+      expect(fireNotification).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      client.clear();
+    }
   });
 
   it("applies presence snapshots and incremental changes", () => {

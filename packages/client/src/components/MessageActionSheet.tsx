@@ -270,9 +270,17 @@ function ActionsView({
                 type="button"
                 data-action={action.id}
                 onClick={() => onAction(action)}
-                className="flex min-h-[50px] w-full cursor-pointer items-center gap-3.5 border-none bg-transparent px-5 text-left font-[inherit] text-[1.071rem] text-text transition-colors duration-100 hover:bg-hover active:bg-hover focus-visible:bg-hover focus-visible:outline-none"
+                className={`flex min-h-[50px] w-full cursor-pointer items-center gap-3.5 border-none bg-transparent px-5 text-left font-[inherit] text-[1.071rem] transition-colors duration-100 focus-visible:outline-none ${
+                  action.destructive
+                    ? "text-error-bright hover:bg-error/10 active:bg-error/10 focus-visible:bg-error/10"
+                    : "text-text hover:bg-hover active:bg-hover focus-visible:bg-hover"
+                }`}
               >
-                <action.icon size={20} aria-hidden="true" className="shrink-0 text-text-muted" />
+                <action.icon
+                  size={20}
+                  aria-hidden="true"
+                  className={`shrink-0 ${action.destructive ? "text-error-bright" : "text-text-muted"}`}
+                />
                 {action.label}
               </button>
             </li>

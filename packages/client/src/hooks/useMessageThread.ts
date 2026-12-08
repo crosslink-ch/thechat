@@ -8,14 +8,16 @@ import {
 import type {
   AuthUser,
   ChatMessage,
+  MessageDeletion,
   MessageThreadPage,
   MessageThreadSummary,
 } from "@thechat/shared";
 import { api } from "../lib/api";
 import { authHeaders, edenErrorMessage } from "../lib/eden";
 import { isAuthenticated } from "../lib/auth-identity";
+import { isDeletedMessage, withoutDeletedMessages } from "../lib/deleted-messages";
 import { recordRecentReaction } from "../stores/recent-reactions";
-import { cacheRootThreadSummary } from "./useChannelChat";
+import { cacheRootThreadSummary, withThreadSummary } from "./useChannelChat";
 import {
   messageRequestBody,
   messageText,
@@ -54,9 +56,45 @@ export function cacheIncomingThreadReply(
 ) {
   if (!message.parentMessageId) return;
   if (clientMessageId) acknowledgedClientIds.set(clientMessageId, message.id);
+  // A late echo of a deleted reply, or a reply in a deleted thread.
+  if (isDeletedMessage(message.id) || isDeletedMessage(message.parentMessageId)) return;
   queryClient.setQueryData<ThreadWindow>(
     messageThreadQueryKey(message.conversationId, message.parentMessageId),
     (previous) => appendReply(previous, message, rootThread),
+  );
+}
+
+/**
+ * Take deleted messages out of the loaded reply threads of their
+ * conversation: a deleted root's thread is dropped, a deleted reply leaves
+ * its thread, and the surviving root gets its new reply summary.
+ */
+export function removeDeletedThreadMessages(
+  queryClient: QueryClient,
+  deletion: MessageDeletion,
+  ids: ReadonlySet<string>,
+) {
+  const { conversationId, parentMessageId, rootThread } = deletion;
+  for (const id of ids) {
+    queryClient.removeQueries({ queryKey: messageThreadQueryKey(conversationId, id), exact: true });
+  }
+  queryClient.setQueriesData<ThreadWindow>(
+    { queryKey: ["message-thread", conversationId] },
+    (previous) => {
+      if (!previous?.pages) return previous;
+      let changed = false;
+      const pages = previous.pages.map((page) => {
+        const replies = page.replies.filter((reply) => !ids.has(reply.id));
+        const root =
+          parentMessageId && page.root.id === parentMessageId
+            ? withThreadSummary(page.root, rootThread)
+            : page.root;
+        if (replies.length === page.replies.length && root === page.root) return page;
+        changed = true;
+        return { ...page, root, replies };
+      });
+      return changed ? { ...previous, pages } : previous;
+    },
   );
 }
 
@@ -94,7 +132,10 @@ async function fetchThreadPage(
   if (error || !data || !("root" in data)) {
     throw new Error(edenErrorMessage(error, "Failed to load the thread"));
   }
-  return data as MessageThreadPage;
+  const page = data as MessageThreadPage;
+  // An answer that left the server before a reply was deleted.
+  const replies = withoutDeletedMessages(page.replies);
+  return replies === page.replies ? page : { ...page, replies };
 }
 
 interface LocalReply {
@@ -157,7 +198,7 @@ export function useMessageThread({
     }
     for (const local of localReplies) {
       const acknowledged = acknowledgedClientIds.get(local.clientMessageId);
-      if (acknowledged && seen.has(acknowledged)) continue;
+      if (acknowledged && (seen.has(acknowledged) || isDeletedMessage(acknowledged))) continue;
       result.push(local.message);
     }
     return result;

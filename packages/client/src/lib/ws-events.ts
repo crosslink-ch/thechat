@@ -8,6 +8,7 @@ import type {
   BotWorkspaceInviteStatus,
   ChatMessage,
   ConversationThreadPublic,
+  MessageDeletion,
   MessageThreadSummary,
   TaskProjectPublic,
   WorkspaceChannel,
@@ -34,6 +35,8 @@ export type WsEvents = {
     conversationId: string;
     messageId: string;
   };
+  /** Deleted for everyone: from the server, or from this client's own DELETE response. */
+  "ws:message_deleted": MessageDeletion;
   "ws:message_error": {
     conversationId: string;
     clientMessageId: string;

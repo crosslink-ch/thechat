@@ -238,6 +238,7 @@ export function ChannelChatView({
                   onOpenThread={onOpenThread}
                   threadOpen={openThreadRootId === msg.id}
                   threadUnread={unreadThreadRootIds?.has(msg.id) ?? false}
+                  writable={!readOnlyNotice}
                 >
                   {msg.content && <Markdown content={msg.content} message={msg} mentions={mentionNames} />}
                 </SharedChatMessage>

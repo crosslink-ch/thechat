@@ -2,6 +2,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, MoreHorizontal, SmilePlus } from "lucide-react";
 import {
   forwardRef,
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -16,7 +17,7 @@ import { useRecentReactionsStore } from "../stores/recent-reactions";
 import { EmojiImage } from "./EmojiImage";
 import { EmojiPickerPopover } from "./EmojiPicker";
 import { showToast } from "./Toast";
-import { menuContentClass, menuItemClass } from "./ui";
+import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "./ui";
 
 /**
  * Devices with a mouse or trackpad get the hover toolbar, whatever the window
@@ -226,16 +227,24 @@ export function MessageActionsToolbar({
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={`${menuContentClass} z-50`}>
-              {more.map((action) => (
-                <DropdownMenu.Item
-                  key={action.id}
-                  data-action={action.id}
-                  className={menuItemClass}
-                  onSelect={() => void run(action)}
-                >
-                  <action.icon size={16} aria-hidden="true" className="text-text-dimmed" />
-                  {action.label}
-                </DropdownMenu.Item>
+              {more.map((action, index) => (
+                <Fragment key={action.id}>
+                  {action.destructive && index > 0 && !more[index - 1]!.destructive && (
+                    <DropdownMenu.Separator className={menuSeparatorClass} />
+                  )}
+                  <DropdownMenu.Item
+                    data-action={action.id}
+                    className={action.destructive ? menuDangerItemClass : menuItemClass}
+                    onSelect={() => void run(action)}
+                  >
+                    <action.icon
+                      size={16}
+                      aria-hidden="true"
+                      className={action.destructive ? undefined : "text-text-dimmed"}
+                    />
+                    {action.label}
+                  </DropdownMenu.Item>
+                </Fragment>
               ))}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MessageSearchHit, MessageSearchPage } from "@thechat/shared";
 import { fetchMessageSearch, type MessageSearchParams } from "../lib/search-api";
 import { canSearchMessages } from "../lib/search";
+import { isDeletedMessage, withoutDeletedMessages } from "../lib/deleted-messages";
+import { wsEvents } from "../lib/ws-events";
 
 /** Wait this long after the last keystroke before asking the server. */
 export const MESSAGE_SEARCH_DEBOUNCE_MS = 180;
@@ -67,6 +69,20 @@ export function useMessageSearch(
   }>({ key: null, results: [], nextCursor: null, loading: false, loadingMore: false, error: null });
   const moreController = useRef<AbortController | null>(null);
 
+  // A message deleted for everyone leaves the results at once; cached pages
+  // of other queries may hold it too.
+  useEffect(() => {
+    const onDeleted = () => {
+      clearMessageSearchCache();
+      setState((current) => {
+        const results = current.results.filter((hit) => !isDeletedMessage(hit.id));
+        return results.length === current.results.length ? current : { ...current, results };
+      });
+    };
+    wsEvents.on("ws:message_deleted", onDeleted);
+    return () => wsEvents.off("ws:message_deleted", onDeleted);
+  }, []);
+
   useEffect(() => {
     moreController.current?.abort();
     if (!debouncedKey) {
@@ -81,8 +97,9 @@ export function useMessageSearch(
     const controller = new AbortController();
     setState((current) => ({ ...current, loading: true, error: null }));
     fetchMessageSearch(JSON.parse(debouncedKey) as MessageSearchParams, controller.signal)
-      .then((page) => {
+      .then((answer) => {
         if (controller.signal.aborted) return;
+        const page = { ...answer, results: withoutDeletedMessages(answer.results) };
         remember(debouncedKey, page);
         setState({ key: debouncedKey, results: page.results, nextCursor: page.nextCursor, loading: false, loadingMore: false, error: null });
       })
@@ -118,7 +135,7 @@ export function useMessageSearch(
         const latest = stateRef.current;
         if (latest.key !== requestKey) return;
         const seen = new Set(latest.results.map((hit) => hit.id));
-        const results = [...latest.results, ...page.results.filter((hit) => !seen.has(hit.id))];
+        const results = withoutDeletedMessages([...latest.results, ...page.results.filter((hit) => !seen.has(hit.id))]);
         remember(requestKey, { results, nextCursor: page.nextCursor });
         setState((now) =>
           now.key === requestKey ? { ...now, results, nextCursor: page.nextCursor, loadingMore: false } : now,

@@ -25,13 +25,30 @@ import {
 import { messageMentionsUser } from "./remark-mentions";
 import { useBotRequestsStore } from "../stores/bot-requests";
 import { queryClient } from "./query-client";
-import { cacheIncomingMessage, isThreadOnlyReply } from "../hooks/useChannelChat";
-import { cacheIncomingThreadReply, cacheThreadFollowing } from "../hooks/useMessageThread";
+import {
+  cacheIncomingMessage,
+  isThreadOnlyReply,
+  removeDeletedTimelineMessages,
+} from "../hooks/useChannelChat";
+import {
+  cacheIncomingThreadReply,
+  cacheThreadFollowing,
+  messageThreadQueryKey,
+  removeDeletedThreadMessages,
+} from "../hooks/useMessageThread";
+import { clearMessageSearchCache } from "../hooks/useMessageSearch";
 import { conversationDetailQueryKey } from "../hooks/useConversationDetail";
 import { useThreadPanelStore } from "../stores/thread-panel";
+import { showToast } from "../components/Toast";
+import { deletionMessageIds, isDeletedMessage, rememberDeletedMessages } from "./deleted-messages";
 import { api } from "./api";
-import type { QueryClient } from "@tanstack/react-query";
-import type { WorkspaceWithDetails } from "@thechat/shared";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type {
+  FollowedThreadsPage,
+  MessageContext,
+  MessageThreadPage,
+  WorkspaceWithDetails,
+} from "@thechat/shared";
 import type { WsEvents } from "./ws-events";
 
 type Navigate = (opts: { to: string }) => void;
@@ -102,7 +119,12 @@ export function registerGlobalWsHandlers(
   const onAuthenticated = () => {
     const workspaceId = useWorkspacesStore.getState().activeWorkspace?.id;
     if (workspaceId) reconcileWorkspace(workspaceId);
+    // Realtime is not a durable log: deletions (and other changes) made
+    // while disconnected show only in fresh server state.
+    clearMessageSearchCache();
     void messageQueryClient.invalidateQueries({ queryKey: ["messages"] });
+    void messageQueryClient.invalidateQueries({ queryKey: ["message-thread"] });
+    void messageQueryClient.invalidateQueries({ queryKey: ["message-context"] });
     void useNotificationsStore.getState().fetchNotifications();
     void useActivityStore.getState().fetchActivity();
     void useNotificationPreferencesStore.getState().ensureLoaded();
@@ -119,6 +141,79 @@ export function registerGlobalWsHandlers(
     void messageQueryClient.invalidateQueries({
       queryKey: ["message-thread", conversationId],
     });
+  };
+
+  // One handler for the server's event and this client's own DELETE answer:
+  // applying the same deletion twice changes nothing.
+  const onMessageDeleted = (deletion: WsEvents["ws:message_deleted"]) => {
+    const ids = deletionMessageIds(deletion);
+    rememberDeletedMessages(ids);
+    const { conversationId, parentMessageId } = deletion;
+
+    // A thread whose first message went closes for everyone who has it open.
+    const panel = useThreadPanelStore.getState();
+    if (
+      panel.openConversationId === conversationId &&
+      panel.openRootMessageId &&
+      ids.has(panel.openRootMessageId)
+    ) {
+      const root = messageQueryClient.getQueryData<InfiniteData<MessageThreadPage>>(
+        messageThreadQueryKey(conversationId, panel.openRootMessageId),
+      )?.pages[0]?.root;
+      panel.closeThread();
+      if (root && root.senderId !== useAuthStore.getState().user?.id) {
+        showToast("The thread was deleted");
+      }
+    }
+
+    removeDeletedTimelineMessages(messageQueryClient, deletion, ids);
+    removeDeletedThreadMessages(messageQueryClient, deletion, ids);
+    // Answers already on their way can predate the deletion: fetch the
+    // surviving state again (a refetch replaces a running one).
+    void messageQueryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+    if (parentMessageId) {
+      void messageQueryClient.invalidateQueries({
+        queryKey: messageThreadQueryKey(conversationId, parentMessageId),
+      });
+    }
+
+    // Search results, message links and the Threads view.
+    clearMessageSearchCache();
+    messageQueryClient.setQueriesData<MessageContext>({ queryKey: ["message-context"] }, (context) =>
+      context?.messages?.some((message) => ids.has(message.id))
+        ? { ...context, messages: context.messages.filter((message) => !ids.has(message.id)) }
+        : context,
+    );
+    for (const id of ids) {
+      // An open link to the deleted message itself now says it is gone.
+      void messageQueryClient.invalidateQueries({ queryKey: ["message-context", id], exact: true });
+    }
+    messageQueryClient.setQueriesData<InfiniteData<FollowedThreadsPage>>(
+      { queryKey: ["followed-threads"] },
+      (window) =>
+        window?.pages
+          ? {
+              ...window,
+              pages: window.pages.map((page) => ({
+                ...page,
+                items: page.items
+                  .filter((thread) => !ids.has(thread.root.id))
+                  .map((thread) => ({
+                    ...thread,
+                    latestReplies: thread.latestReplies.filter((reply) => !ids.has(reply.id)),
+                  })),
+              })),
+            }
+          : window,
+    );
+    void messageQueryClient.invalidateQueries({ queryKey: ["followed-threads"] });
+    // A deleted bot answer also leaves the run inspector.
+    void messageQueryClient.invalidateQueries({ queryKey: ["bot-runtime", conversationId] });
+
+    // Unread counts, Activity and notifications: only the server knows what
+    // each person had read.
+    void useActivityStore.getState().fetchActivity();
+    void useNotificationsStore.getState().fetchNotifications();
   };
 
   const onPresenceSnapshot = ({
@@ -143,6 +238,9 @@ export function registerGlobalWsHandlers(
     // A late delivery for a channel this user just lost must not bring its
     // cache (or an unread badge) back.
     if (deletedChannelIds.has(msg.conversationId)) return;
+    // Nor may a late delivery of a deleted message (or of a reply in a
+    // deleted thread) bring it back, mark anything unread or notify.
+    if (isDeletedMessage(msg.id) || (msg.parentMessageId && isDeletedMessage(msg.parentMessageId))) return;
     cacheIncomingMessage(messageQueryClient, msg, clientMessageId, rootThread);
     cacheIncomingThreadReply(messageQueryClient, msg, rootThread);
     const currentUserId = useAuthStore.getState().user?.id;
@@ -583,6 +681,7 @@ export function registerGlobalWsHandlers(
   wsEvents.on("ws:new_message", onNewMessage);
   wsEvents.on("ws:thread_follow_updated", onThreadFollowUpdated);
   wsEvents.on("ws:message_reactions_updated", onMessageReactionsUpdated);
+  wsEvents.on("ws:message_deleted", onMessageDeleted);
   wsEvents.on("ws:member_joined", onMemberJoined);
   wsEvents.on("ws:member_role_changed", onMemberRoleChanged);
   wsEvents.on("ws:member_updated", onMemberUpdated);
@@ -607,6 +706,7 @@ export function registerGlobalWsHandlers(
     wsEvents.off("ws:new_message", onNewMessage);
     wsEvents.off("ws:thread_follow_updated", onThreadFollowUpdated);
     wsEvents.off("ws:message_reactions_updated", onMessageReactionsUpdated);
+    wsEvents.off("ws:message_deleted", onMessageDeleted);
     wsEvents.off("ws:member_joined", onMemberJoined);
     wsEvents.off("ws:member_role_changed", onMemberRoleChanged);
     wsEvents.off("ws:member_updated", onMemberUpdated);

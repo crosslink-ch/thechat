@@ -448,6 +448,7 @@ export function HermesDmChatView({
                   mentionsYou={mentionsYou(msg)}
                   highlighted={msg.id === highlightedMessageId}
                   onSetReaction={onSetReaction}
+                  writable
                 >
                   {msg.content && (
                     <Markdown

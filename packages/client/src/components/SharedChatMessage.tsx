@@ -6,8 +6,10 @@ import { useMessageReactions } from "../hooks/useMessageReactions";
 import { useProfilePicture } from "../hooks/useProfilePicture";
 import { useBotAppearance } from "../lib/bot-appearance";
 import { availableMessageActions } from "../lib/message-actions";
+import { useAuthStore } from "../stores/auth";
 import { useMessageToolbarStore, usingKeyboard } from "../stores/message-toolbar";
 import { Avatar } from "./Avatar";
+import { requestMessageDeletion } from "./DeleteMessageDialog";
 import { MessageActionSheet, type MessageSheetView } from "./MessageActionSheet";
 import { MessageActionsToolbar, MESSAGE_TOOLBAR_QUERY } from "./MessageActionsToolbar";
 import { dismissMessageGestureHint } from "./MessageGestureHint";
@@ -84,6 +86,11 @@ interface SharedChatMessageProps {
   threadUnread?: boolean;
   /** Hide reply affordances (e.g. the root inside its own thread panel). */
   hideThreadActions?: boolean;
+  /**
+   * The conversation takes changes here (not an archived channel, not a
+   * read-only view): the signed-in user may delete their own message.
+   */
+  writable?: boolean;
 }
 
 export function SharedChatMessage({
@@ -97,6 +104,7 @@ export function SharedChatMessage({
   threadOpen = false,
   threadUnread = false,
   hideThreadActions = false,
+  writable = false,
 }: SharedChatMessageProps) {
   // Replies attach to the root, so a reply shown in the timeline (also sent
   // to the conversation) opens its root's thread.
@@ -130,11 +138,14 @@ export function SharedChatMessage({
   const openThread = canOpenThread
     ? () => onOpenThread!(threadRootId, { focus: true })
     : undefined;
+  const saved = !message.id.startsWith("optimistic:") && !message.interim;
+  const ownMessage = useAuthStore((state) => Boolean(state.user) && state.user!.id === message.senderId);
   const actionTarget = {
     messageId: message.id,
-    saved: !message.id.startsWith("optimistic:") && !message.interim,
+    saved,
     text: message.content ?? "",
     openThread,
+    requestDelete: writable && saved && ownMessage ? () => requestMessageDeletion(message) : undefined,
   };
   const actions = availableMessageActions(actionTarget);
   const hasActions = reactions.canReact || actions.length > 0;

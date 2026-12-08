@@ -4,8 +4,8 @@ import { create } from "zustand";
 const TOAST_MS = 1600;
 
 interface ToastStore {
-  toast: { id: number; text: string } | null;
-  show: (text: string) => void;
+  toast: { id: number; text: string; durationMs: number } | null;
+  show: (text: string, durationMs: number) => void;
   dismiss: (id: number) => void;
 }
 
@@ -13,7 +13,7 @@ let nextId = 0;
 
 const useToastStore = create<ToastStore>()((set, get) => ({
   toast: null,
-  show: (text) => set({ toast: { id: ++nextId, text } }),
+  show: (text, durationMs) => set({ toast: { id: ++nextId, text, durationMs } }),
   dismiss: (id) => {
     if (get().toast?.id === id) set({ toast: null });
   },
@@ -23,8 +23,8 @@ const useToastStore = create<ToastStore>()((set, get) => ({
  * A short confirmation at the bottom of the window ("Link copied"), for
  * actions whose button is gone when they finish, such as a menu item.
  */
-export function showToast(text: string) {
-  useToastStore.getState().show(text);
+export function showToast(text: string, durationMs = TOAST_MS) {
+  useToastStore.getState().show(text, durationMs);
 }
 
 /** Renders the current toast; mounted once, as the last child of the main pane. */
@@ -33,7 +33,7 @@ export function Toaster() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => useToastStore.getState().dismiss(toast.id), TOAST_MS);
+    const timer = window.setTimeout(() => useToastStore.getState().dismiss(toast.id), toast.durationMs);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -45,7 +45,9 @@ export function Toaster() {
       {toast && (
         <span
           key={toast.id}
-          className="absolute bottom-28 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-border-strong bg-elevated px-3.5 py-2 text-[0.929rem] text-text shadow-input animate-slide-up"
+          // One line when it fits; a longer sentence (an error) wraps
+          // inside the pane instead of running off a phone screen.
+          className="absolute bottom-28 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-[1.25rem] border border-border-strong bg-elevated px-3.5 py-2 text-center text-[0.929rem] text-text shadow-input animate-slide-up"
         >
           {toast.text}
         </span>

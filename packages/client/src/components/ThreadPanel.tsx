@@ -266,6 +266,7 @@ export function ThreadPanel({
                 mentionsYou={mentionsYou(thread.root)}
                 onSetReaction={readOnly ? undefined : thread.setReaction}
                 hideThreadActions
+                writable={!readOnly}
               >
                 {thread.root.content && <Markdown content={thread.root.content} message={thread.root} mentions={mentionNames} />}
               </SharedChatMessage>
@@ -304,6 +305,7 @@ export function ThreadPanel({
                     mentionsYou={mentionsYou(reply)}
                     onSetReaction={readOnly || reply.id.startsWith("optimistic:") ? undefined : thread.setReaction}
                     hideThreadActions
+                    writable={!readOnly}
                   >
                     {reply.alsoSentToConversation && (
                       <div className="mb-0.5 text-[0.786rem] text-text-dimmed">Also sent to {conversationName}</div>
