@@ -38,6 +38,8 @@ import {
   shouldMergeChatMessage,
 } from "./SharedChatMessage";
 import type { MessageInput } from "../lib/composer-parts";
+import { useAuthStore } from "../stores/auth";
+import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 
 const DEFER_FORMATTING_MESSAGE_THRESHOLD = 40;
 const DEFER_FORMATTING_BATCH_SIZE = 4;
@@ -121,6 +123,15 @@ export function HermesDmChatView({
   // Workspace names shown as @mention pills; mentions of you are highlighted.
   const { mentionNames, mentionsYou } = useMentionNames(mentions);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // Up arrow in the empty composer edits the user's last message here.
+  const selfId = useAuthStore((state) => state.user?.id);
+  const editableMessagesRef = useRef(messages);
+  editableMessagesRef.current = messages;
+  const editLastMessage = useCallback(() => {
+    const id = lastOwnMessageId(editableMessagesRef.current, selfId);
+    if (id) requestMessageEdit(id, "timeline");
+    return id !== null;
+  }, [selfId]);
   const { isAtBottom, pauseAutoScroll, scrollToBottom, shouldFollowBottom } =
     useAutoScroll(scrollContainerRef);
   useMessageTopCommand(
@@ -449,6 +460,7 @@ export function HermesDmChatView({
                   highlighted={msg.id === highlightedMessageId}
                   onSetReaction={onSetReaction}
                   writable
+                  mentions={mentions}
                 >
                   {msg.content && (
                     <Markdown
@@ -530,6 +542,7 @@ export function HermesDmChatView({
         onStop={onStop ?? (() => {})}
         mentions={mentions}
         isStreamingOverride={taskActive}
+        onEditLastMessage={editLastMessage}
         queuedCount={queuedCount}
         slashCommands={slashCommands}
         sharedUpload={

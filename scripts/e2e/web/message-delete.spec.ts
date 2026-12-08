@@ -14,7 +14,7 @@ async function evidence(page: Page, name: string) {
   await page.screenshot({ path: resolve(screenshotDir, `${name}.png`) });
 }
 
-const OTHERS_REPLIED = 'Others have replied in this thread, so it cannot be deleted.';
+const OTHERS_REPLIED = 'Others have replied in this thread, so it cannot be deleted. You can edit it instead.';
 
 async function deleteAs(request: APIRequestContext, conversationId: string, messageId: string, token: string) {
   const response = await request.fetch(`${apiURL}/messages/${conversationId}/${messageId}`, {
@@ -38,6 +38,16 @@ async function openMoreMenu(page: Page, row: Locator) {
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   return menu;
+}
+
+/**
+ * Escape closes the menu; its focus goes back to the More button only when
+ * the menu has gone (after its animation). Wait for that, or the returning
+ * keyboard focus re-activates this message's toolbar under the next hover.
+ */
+async function closeMenu(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
 }
 
 test('desktop: authors delete their own messages for everyone from More, live and after reload; nobody else can', async ({ page, browser, request }, info) => {
@@ -92,16 +102,16 @@ test('desktop: authors delete their own messages for everyone from More, live an
     // Alice's message, and the API refuses both ways.
     let menu = await openMoreMenu(bob, timelineRow(bob, target.id));
     await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message']);
-    await bob.keyboard.press('Escape');
+    await closeMenu(bob);
     menu = await openMoreMenu(page, timelineRow(page, bobNote.id));
     await expect(menu.getByRole('menuitem', { name: 'Delete message' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await closeMenu(page);
     expect(await deleteAs(request, f.channel.id, target.id, f.b.accessToken)).toBe(403);
     expect(await deleteAs(request, f.channel.id, bobNote.id, f.a.accessToken)).toBe(403);
 
     // Alice: More on her own message ends with Delete message, in red after a separator.
     menu = await openMoreMenu(page, timelineRow(page, target.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Delete message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Delete message']);
     await expect(menu.getByRole('separator')).toHaveCount(1);
     const danger = await menu.getByRole('menuitem', { name: 'Delete message' }).evaluate(el => getComputedStyle(el).color);
     const plain = await menu.getByRole('menuitem', { name: 'Copy link to message' }).evaluate(el => getComputedStyle(el).color);
@@ -303,7 +313,7 @@ test('phone: hold your own message for Delete; it goes for the other person too;
     // Alice's own message: Delete message last, in red.
     await holdMessage(page, timelineRow(page, target.id), project);
     await expect(sheet(page)).toBeVisible();
-    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Delete message']);
+    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Edit message', 'Delete message']);
     const color = (name: string) => sheet(page).getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).color);
     expect(await color('Delete message')).not.toBe(await color('Copy text'));
     if (shots) await evidence(page, 'delete-phone-01-hold-sheet');

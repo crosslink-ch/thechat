@@ -38,12 +38,14 @@ export async function editMessage(conversationId: string, messageId: string, use
         // can discard older responses/events by their ISO millisecond time.
         editedAt: sql`greatest(clock_timestamp(), ${messages.editedAt} + interval '1 millisecond')`,
       }).where(target).returning({ editedAt: messages.editedAt });
+      // The stored IDs, not the path's spelling (a client may send uppercase
+      // UUIDs): clients match the event against the IDs history gave them.
       return {
-        conversationId, messageId, threadId: row.threadId, parentMessageId: row.parentMessageId,
+        conversationId: row.conversationId, messageId: row.id, threadId: row.threadId, parentMessageId: row.parentMessageId,
         content, contentFormat, parts, editedAt: updated!.editedAt!.toISOString(),
       };
     });
-    await publishToConversation(conversationId, { type: "message_edited", ...edit });
+    await publishToConversation(edit.conversationId, { type: "message_edited", ...edit });
     return edit;
   });
 }

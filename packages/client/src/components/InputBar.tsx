@@ -90,6 +90,11 @@ interface InputBarProps {
   ariaLabel?: string;
   /** Extra controls shown at the start of the action row (e.g. "Also send to General"). */
   footer?: ReactNode;
+  /**
+   * Up arrow in the empty composer: edit the signed-in user's last message
+   * here. Returns false when there is none (the key then does nothing special).
+   */
+  onEditLastMessage?: () => boolean;
 }
 
 export const InputBar = memo(function InputBar(props: InputBarProps) {
@@ -111,6 +116,7 @@ function ScopedInputBar({
   placeholder = "Send a message...",
   ariaLabel,
   footer,
+  onEditLastMessage,
 }: InputBarProps) {
   const storeStreaming = useIsStreaming(convId);
   const isStreaming = isStreamingOverride ?? storeStreaming;
@@ -812,6 +818,22 @@ function ScopedInputBar({
           setSlashMenuDismissed(false);
           setSlashSelectedIndex(0);
         }
+        if (
+          event.key === "ArrowUp" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.isComposing &&
+          onEditLastMessage &&
+          inputText.length === 0 &&
+          images.length === 0 &&
+          sharedDrafts.length === 0 &&
+          onEditLastMessage()
+        ) {
+          event.preventDefault();
+          return true;
+        }
         return false;
       }
       switch (event.key) {
@@ -844,7 +866,10 @@ function ScopedInputBar({
     [
       handleSlashCommandSelect,
       highlightedSlashIndex,
+      images.length,
       inputText,
+      onEditLastMessage,
+      sharedDrafts.length,
       slashCommands,
       slashMenuOpen,
       slashSuggestions,

@@ -12,11 +12,13 @@ import type {
   AuthUser,
   ChatMessage,
   MessageDeletion,
+  MessageEdit,
   MessageReactionSummary,
   MessageThreadSummary,
 } from "@thechat/shared";
 import { api } from "../lib/api";
 import { isDeletedMessage, withoutDeletedMessages } from "../lib/deleted-messages";
+import { withEditInList, withLatestEdit, withLatestEdits, withMessageEdit } from "../lib/message-edits";
 import { sessionGeneration } from "../lib/session-boundary";
 import { useAuthStore } from "../stores/auth";
 import { recordRecentReaction } from "../stores/recent-reactions";
@@ -139,6 +141,8 @@ export function cacheIncomingMessage(
   // A thread reply updates its root's summary; the timeline shows it only
   // when it was also sent to the conversation.
   if (isThreadOnlyReply(message)) return;
+  // An echo that left the server before an edit shows the edited text.
+  message = withLatestEdit(message);
   associateClientMessageId(message, clientMessageId);
   const cachedWindows = queryClient.getQueriesData<MessageWindow>({
     queryKey: ["messages", message.conversationId],
@@ -185,6 +189,28 @@ export function removeDeletedTimelineMessages(
           return [message];
         });
         if (!pageChanged) return page;
+        changed = true;
+        return { ...page, messages };
+      });
+      return changed ? { ...previous, pages } : previous;
+    },
+  );
+}
+
+/**
+ * Give an edited message its new body in every cached timeline of its
+ * conversation (all, General, each task). Only rows a cache already holds
+ * change: an edit never inserts one.
+ */
+export function patchEditedTimelineMessages(queryClient: QueryClient, edit: MessageEdit) {
+  queryClient.setQueriesData<MessageWindow>(
+    { queryKey: ["messages", edit.conversationId] },
+    (previous) => {
+      if (!previous?.pages) return previous;
+      let changed = false;
+      const pages = previous.pages.map((page) => {
+        const messages = withEditInList(page.messages, edit);
+        if (messages === page.messages) return page;
         changed = true;
         return { ...page, messages };
       });
@@ -451,7 +477,7 @@ async function fetchMessages(
     throw new Error(edenErrorMessage(error, "Failed to load messages"));
   }
 
-  return Array.isArray(data) ? withoutDeletedMessages(data as ChatMessage[]) : [];
+  return Array.isArray(data) ? withLatestEdits(withoutDeletedMessages(data as ChatMessage[])) : [];
 }
 
 async function fetchMessagePage(
@@ -472,7 +498,7 @@ async function fetchMessagePage(
       throw new Error(edenErrorMessage(error, "Failed to load messages"));
     }
     return {
-      messages: withoutDeletedMessages(data.messages),
+      messages: withLatestEdits(withoutDeletedMessages(data.messages)),
       hasOlder: data.messages.length === MESSAGE_PAGE_SIZE,
       taskReadSnapshot: { ...owner, conversationId, threadId, messageIds: data.unreadMessageIds },
     };
@@ -575,6 +601,8 @@ export function useChannelChat({
         );
         return;
       }
+      // The send's answer can come after the author already edited it.
+      msg = withLatestEdit(msg);
       associateClientMessageId(msg, clientMessageId);
       if (clientMessageId) {
         pendingSendsRef.current.delete(clientMessageId);
@@ -882,6 +910,21 @@ export function useChannelChat({
       setSendError(message);
     };
 
+    // A sent message kept here until history catches up can be edited
+    // (from another device too) or deleted.
+    const onMessageEdited = (edit: WsEvents["ws:message_edited"]) => {
+      if (edit.conversationId !== conversationId) return;
+      setLocalSentMessages((previous) => {
+        let changed = false;
+        const next = previous.map((local) => {
+          const message = withMessageEdit(local.message, edit);
+          if (message === local.message) return local;
+          changed = true;
+          return { ...local, message };
+        });
+        return changed ? next : previous;
+      });
+    };
     // A sent message kept here until history catches up can be deleted.
     const onMessageDeleted = (deletion: WsEvents["ws:message_deleted"]) => {
       if (deletion.conversationId !== conversationId) return;
@@ -893,9 +936,11 @@ export function useChannelChat({
 
     wsEvents.on("ws:message_error", onMessageError);
     wsEvents.on("ws:message_deleted", onMessageDeleted);
+    wsEvents.on("ws:message_edited", onMessageEdited);
     return () => {
       wsEvents.off("ws:message_error", onMessageError);
       wsEvents.off("ws:message_deleted", onMessageDeleted);
+      wsEvents.off("ws:message_edited", onMessageEdited);
     };
   }, [conversationId]);
 

@@ -9,6 +9,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { projectPartsContent, trimInputParts } from "@thechat/shared";
 import { createMentionSuggestion } from "./mention-suggestion";
 import { BlockMenu, CodeBlockKeepsMentions, EmojiMenu, createEnterRules } from "./composer-extensions";
+import { suggestionMenuVisible } from "./suggestion-popup";
 import { SelectionToolbar } from "./SelectionToolbar";
 import type { MentionUser } from "./MentionList";
 import {
@@ -42,6 +43,12 @@ interface RichInputProps {
   initialValue?: MessageInput;
   /** Accessible name of the editor. */
   ariaLabel?: string;
+  /** Escape, unless an @, # or : menu is open (it closes first). */
+  onEscape?: () => void;
+  /** Focus the end of the text once the editor exists. */
+  autoFocus?: boolean;
+  /** Extra classes for the editable area. */
+  contentClassName?: string;
 }
 
 /** The editor's message: parts, labels and readable text. */
@@ -109,6 +116,9 @@ export const RichInput = forwardRef<RichInputHandle, RichInputProps>(function Ri
     onKeyIntercept,
     initialValue = "",
     ariaLabel = "Message",
+    onEscape,
+    autoFocus = false,
+    contentClassName = "",
   }: RichInputProps,
   ref,
 ) {
@@ -120,6 +130,9 @@ export const RichInput = forwardRef<RichInputHandle, RichInputProps>(function Ri
 
   const onKeyInterceptRef = useRef(onKeyIntercept);
   onKeyInterceptRef.current = onKeyIntercept;
+
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
 
   const onCanSubmitChangeRef = useRef(onCanSubmitChange);
   onCanSubmitChangeRef.current = onCanSubmitChange;
@@ -234,6 +247,7 @@ export const RichInput = forwardRef<RichInputHandle, RichInputProps>(function Ri
     return exts;
   }, [placeholder, submitExtension, suggestion]);
 
+  const editorRef = useRef<object | null>(null);
   const editor = useEditor({
     extensions,
     // Link's paste rule would otherwise mark URLs inside generated Markdown.
@@ -246,20 +260,31 @@ export const RichInput = forwardRef<RichInputHandle, RichInputProps>(function Ri
         "aria-multiline": "true",
         enterkeyhint: "enter",
         class:
-          "composer-content md-content block max-h-[200px] w-full overflow-y-auto bg-transparent px-4 pb-1.5 pt-3 font-[inherit] text-[1rem] leading-relaxed text-text outline-none",
+          `composer-content md-content block max-h-[200px] w-full overflow-y-auto bg-transparent px-4 pb-1.5 pt-3 font-[inherit] text-[1rem] leading-relaxed text-text outline-none ${contentClassName}`,
       },
       // Direct view props run before extension keymaps, so interceptors
       // (slash command menu navigation) win over Enter-to-submit.
-      handleKeyDown: (_view, event) => onKeyInterceptRef.current?.(event) ?? false,
+      handleKeyDown: (_view, event) => {
+        if (onKeyInterceptRef.current?.(event)) return true;
+        if (event.key !== "Escape" || !onEscapeRef.current || event.isComposing) return false;
+        // An open @, # or : menu takes Escape first (its plugin closes it).
+        if (editorRef.current && suggestionMenuVisible(editorRef.current)) return false;
+        event.preventDefault();
+        onEscapeRef.current();
+        return true;
+      },
       transformPasted: markdownPaste,
     },
     onCreate: ({ editor: currentEditor }) => {
       notifyChange(composerOf(currentEditor.state.doc));
+      if (autoFocus) currentEditor.commands.focus("end");
     },
     onUpdate: ({ editor: currentEditor }) => {
       notifyChange(composerOf(currentEditor.state.doc));
     },
   });
+
+  editorRef.current = editor;
 
   useImperativeHandle(
     ref,

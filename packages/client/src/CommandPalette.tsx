@@ -30,6 +30,7 @@ import {
   searchNavigate,
 } from "./lib/search-navigation";
 import { openPalette, usePaletteState } from "./lib/palette-state";
+import { formatFullMessageTimestamp } from "./lib/message-timestamp";
 
 export { usePaletteState } from "./lib/palette-state";
 
@@ -480,6 +481,16 @@ function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="mr-0.5 rounded bg-white/[0.06] px-1 py-px font-mono text-[0.643rem] text-text-dimmed">{children}</kbd>;
 }
 
+/** " (edited)" after a search hit's time, with the edit time on hover. */
+export function SearchHitEdited({ editedAt }: { editedAt?: string | null }) {
+  if (!editedAt) return null;
+  return (
+    <span data-message-edited={editedAt} title={`Edited ${formatFullMessageTimestamp(editedAt)}`}>
+      {" "}(edited)
+    </span>
+  );
+}
+
 export function Highlighted({ text, query }: { text: string; query: string }) {
   return (
     <>
@@ -609,7 +620,10 @@ function PaletteRow({
               {/* The workspace gives way first: the conversation name must stay readable. */}
               <span className="min-w-0 truncate">{messageLocationLabel(hit)}</span>
               {showWorkspace && <span className="min-w-0 shrink-[20] truncate">· {hit.workspaceName}</span>}
-              <span className="ml-auto shrink-0 pl-1">{formatSearchTime(hit.createdAt)}</span>
+              <span className="ml-auto shrink-0 pl-1">
+                {formatSearchTime(hit.createdAt)}
+                <SearchHitEdited editedAt={hit.editedAt} />
+              </span>
             </span>
             <span className="mt-0.5 line-clamp-2 block text-[0.857rem] leading-snug text-text-secondary">
               <Highlighted text={hit.snippet} query={query} />

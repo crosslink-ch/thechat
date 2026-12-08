@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import type { MessageSearchHit } from "@thechat/shared";
 import { LoaderCircle, MessageSquare, Search } from "lucide-react";
-import { Highlighted, messageLocationLabel } from "../CommandPalette";
+import { Highlighted, messageLocationLabel, SearchHitEdited } from "../CommandPalette";
 import { buttonClass, inputClass } from "../components/ui";
 import { useMessageSearch } from "../hooks/useMessageSearch";
 import { canSearchMessages, formatSearchTime } from "../lib/search";
@@ -158,7 +158,10 @@ export function SearchRoute() {
                         <span className="shrink-0 font-medium text-text-secondary">{hit.senderName}</span>
                         <span className="min-w-0 truncate">{messageLocationLabel(hit)}</span>
                         {workspaces.length > 1 && <span className="min-w-0 shrink-[20] truncate">· {hit.workspaceName}</span>}
-                        <span className="ml-auto shrink-0 pl-1">{formatSearchTime(hit.createdAt)}</span>
+                        <span className="ml-auto shrink-0 pl-1">
+                          {formatSearchTime(hit.createdAt)}
+                          <SearchHitEdited editedAt={hit.editedAt} />
+                        </span>
                       </span>
                       <span className="mt-1 block text-[0.929rem] leading-snug text-text-secondary">
                         <Highlighted text={hit.snippet} query={results.query ?? text} />

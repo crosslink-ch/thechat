@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ConversationThreadPublic,
   MessageDeletion,
+  MessageEdit,
   MessageThreadSummary,
   TaskProjectPublic,
   WorkspaceChannel,
@@ -37,6 +38,8 @@ export type WsEvents = {
   };
   /** Deleted for everyone: from the server, or from this client's own DELETE response. */
   "ws:message_deleted": MessageDeletion;
+  /** The author changed a message's text: from the server, or this client's own PATCH answer. */
+  "ws:message_edited": MessageEdit;
   "ws:message_error": {
     conversationId: string;
     clientMessageId: string;

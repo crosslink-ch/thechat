@@ -9,6 +9,7 @@ import { buttonClass, iconButtonClass } from "./ui";
 import { useAuthStore } from "../stores/auth";
 import { useActivityStore } from "../stores/activity";
 import { composerDraftKey } from "../stores/composer-drafts";
+import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 import {
   clampThreadPanelWidth,
   THREAD_PANEL_MAX_WIDTH,
@@ -19,6 +20,7 @@ import { useMessageThread } from "../hooks/useMessageThread";
 import { useMentionNames } from "../hooks/useMentionNames";
 import { isAuthenticated } from "../lib/auth-identity";
 import type { MessageInput } from "../lib/composer-parts";
+import type { ChatMessage } from "@thechat/shared";
 
 const KEYBOARD_RESIZE_STEP = 24;
 
@@ -173,6 +175,16 @@ export function ThreadPanel({
     [alsoSend, thread],
   );
 
+  // Up arrow in the empty reply composer edits the user's last message in
+  // this thread (a reply, or the first message).
+  const threadMessagesRef = useRef<ChatMessage[]>([]);
+  threadMessagesRef.current = thread.root ? [thread.root, ...thread.replies] : thread.replies;
+  const editLastMessage = useCallback(() => {
+    const id = lastOwnMessageId(threadMessagesRef.current, user?.id);
+    if (id) requestMessageEdit(id, "thread");
+    return id !== null;
+  }, [user?.id]);
+
   const replyCount = thread.root?.thread?.replyCount ?? thread.replies.length;
   const draftKey = composerDraftKey.replyThread(user?.id, conversationId, rootMessageId);
 
@@ -267,6 +279,8 @@ export function ThreadPanel({
                 onSetReaction={readOnly ? undefined : thread.setReaction}
                 hideThreadActions
                 writable={!readOnly}
+                surface="thread"
+                mentions={mentions}
               >
                 {thread.root.content && <Markdown content={thread.root.content} message={thread.root} mentions={mentionNames} />}
               </SharedChatMessage>
@@ -306,6 +320,8 @@ export function ThreadPanel({
                     onSetReaction={readOnly || reply.id.startsWith("optimistic:") ? undefined : thread.setReaction}
                     hideThreadActions
                     writable={!readOnly}
+                    surface="thread"
+                    mentions={mentions}
                   >
                     {reply.alsoSentToConversation && (
                       <div className="mb-0.5 text-[0.786rem] text-text-dimmed">Also sent to {conversationName}</div>
@@ -336,6 +352,7 @@ export function ThreadPanel({
             mentions={mentions}
             placeholder="Reply..."
             ariaLabel="Reply in thread"
+            onEditLastMessage={editLastMessage}
             autoFocusKey={focusNonce > 0 ? `${rootMessageId}:${focusNonce}` : undefined}
             sharedUpload={isAuthenticated(token) ? { conversationId, token } : undefined}
             footer={
