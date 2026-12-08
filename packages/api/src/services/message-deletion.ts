@@ -1,15 +1,15 @@
-import { and, count, eq, inArray, max, or, sql } from "drizzle-orm";
-import type { MessageDeletion } from "@thechat/shared";
+import { and, count, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
+import { DEFAULT_TASK_TITLE, taskTitleFromMessage, type MessageDeletion } from "@thechat/shared";
 import { pendingChatJobs } from "../async/queue";
 import { queueMessageAttachmentDeletion } from "../attachments/message-deletion";
 import { db } from "../db";
-import { botInvocations, deletedMessageKeys, messages, users } from "../db/schema";
+import { botInvocations, conversationThreads, deletedMessageKeys, messages, users } from "../db/schema";
 import { withSpan } from "../observability";
 import { botInvocationIsActive } from "./bot-runtime";
 import { requireConversationMutationAccess } from "./conversation-mutation-access";
 import { ServiceError } from "./errors";
 import { threadSummariesForRows } from "./message-threads";
-import { publishToConversation } from "./task-project-records";
+import { publishToConversation, toPublicConversationThread } from "./task-project-records";
 
 const identity = {
   id: messages.id,
@@ -19,14 +19,42 @@ const identity = {
   threadId: messages.threadId,
 };
 
+// Tasks store a title, not a source message ID. Only the earliest top-level
+// human message can be the naming prompt; a later repeat is not its source.
+async function resetPromptTitle(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  threadId: string,
+  messageId: string,
+) {
+  const [first] = await tx.select({ id: messages.id, content: messages.content }).from(messages)
+    .innerJoin(users, eq(users.id, messages.senderId))
+    .where(and(eq(messages.threadId, threadId), isNull(messages.parentMessageId), eq(users.type, "human")))
+    .orderBy(messages.createdAt, messages.id).limit(1);
+  if (first?.id !== messageId) return null;
+  const title = taskTitleFromMessage(first.content);
+  if (title === DEFAULT_TASK_TITLE) return null;
+
+  // Compare in the write itself: don't undo a user or bot rename.
+  const [updated] = await tx.update(conversationThreads).set({ title: DEFAULT_TASK_TITLE })
+    .where(and(eq(conversationThreads.id, threadId), eq(conversationThreads.title, title)))
+    .returning();
+  return updated ? toPublicConversationThread(updated) : null;
+}
+
 export async function deleteMessage(conversationId: string, messageId: string, userId: string) {
   return withSpan("message.delete", { "messaging.operation": "delete" }, async (span) => {
-    const deletion: MessageDeletion = await db.transaction(async (tx) => {
-      await requireConversationMutationAccess(tx, conversationId, userId);
+    const { deletion, updatedThread } = await db.transaction(async (tx) => {
+      const access = await requireConversationMutationAccess(tx, conversationId, userId);
       const [target] = await tx.select(identity).from(messages)
         .where(and(eq(messages.conversationId, conversationId), eq(messages.id, messageId)));
       if (!target) throw new ServiceError("Message not found", 404);
       if (target.senderId !== userId) throw new ServiceError("Only the author can delete this message", 403);
+
+      // Task deletion also locks the task before its messages. Any refusal
+      // below rolls this title change back with the rest of the transaction.
+      const updatedThread = target.threadId && !target.parentMessageId && access.senderType === "human"
+        ? await resetPromptTitle(tx, target.threadId, messageId)
+        : null;
 
       // Lock root before replies for both kinds of delete. A new reply's FK
       // needs a key-share lock on the root: it commits before this scan or
@@ -86,9 +114,15 @@ export async function deleteMessage(conversationId: string, messageId: string, u
         await tx.update(messages).set(summary).where(eq(messages.id, parentMessageId));
         rootThread = (await threadSummariesForRows([{ id: parentMessageId, ...summary }], tx)).get(parentMessageId) ?? null;
       }
-      return { conversationId, messageId, deletedMessageIds: ids, threadId: target.threadId, parentMessageId, rootThread };
+      const deletion: MessageDeletion = { conversationId, messageId, deletedMessageIds: ids, threadId: target.threadId, parentMessageId, rootThread };
+      return { deletion, updatedThread };
     });
     span.setAttribute("thechat.message.deleted_count", deletion.deletedMessageIds.length);
+    if (updatedThread) {
+      await publishToConversation(conversationId, {
+        type: "conversation_thread_updated", conversationId, thread: updatedThread,
+      });
+    }
     await publishToConversation(conversationId, { type: "message_deleted", ...deletion });
     return { ok: true as const, ...deletion };
   });
