@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type {
   ChatMessage,
+  MessageEdit,
   BotInvocationProgressEventPublic,
   BotInvocationPublic,
   BotRequestPublic,
@@ -160,6 +161,98 @@ describe("registerGlobalWsHandlers", () => {
       expect(ids("all").map((m) => m.id)).toEqual(["kept-root", "kept"]);
       expect(ids("all")[0]!.thread?.replyCount).toBe(1);
       expect((client.getQueryData(messageThreadQueryKey("conv-1", "kept-root")) as ReturnType<typeof threadPage>).pages[0]!.replies.map((m) => m.id)).toEqual(["reply-a"]);
+      expect(useActivityStore.getState().handleIncomingMessage).not.toHaveBeenCalled();
+      expect(fireNotification).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      client.clear();
+    }
+  });
+
+  it("an edit patches only messages a cache holds, keeps the newest text, and loses to a deletion", () => {
+    const client = new QueryClient();
+    const at = "2026-12-08T09:00:00.000Z";
+    const msg = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+      id, conversationId: "conv-1", threadId: null, senderId: "u-alice", senderName: "Alice",
+      senderType: "human", content: `${id} original`, createdAt: at, editedAt: null, ...extra,
+    });
+    const edit = (messageId: string, content: string, editedAt: string, extra: Partial<MessageEdit> = {}): MessageEdit => ({
+      conversationId: "conv-1", messageId, threadId: null, parentMessageId: null,
+      content, contentFormat: "legacy-text", parts: null, editedAt, ...extra,
+    });
+    const reactions = [{ emoji: "👍", count: 1, reactedByMe: false, userNames: ["Bob"] }];
+    const summary = { replyCount: 1, lastReplyAt: at, participants: [] };
+    for (const scope of ["all", "general"]) {
+      client.setQueryData(["messages", "conv-1", scope], {
+        pageParams: [null],
+        pages: [{ messages: [msg("root", { thread: summary, reactions }), msg("other")], hasOlder: false }],
+      });
+    }
+    client.setQueryData(messageThreadQueryKey("conv-1", "root"), {
+      pageParams: [null],
+      pages: [{ root: msg("root", { thread: summary }), replies: [msg("reply", { parentMessageId: "root" })], hasOlder: false, following: true, unreadMessageIds: [] }],
+    });
+    client.setQueryData(["message-context", "other"], { targetMessageId: "other", messages: [msg("root"), msg("other")] });
+    const preview = (id: string) => ({
+      id, threadId: null, threadTitle: null, senderId: "u-alice", senderName: "Alice", senderType: "human" as const, content: `${id} original`, createdAt: at,
+    });
+    const place = { conversationId: "conv-1", conversationType: "group" as const, conversationName: "general", workspaceId: "ws-1", workspaceName: "Workspace" };
+    useActivityStore.setState({
+      items: [{ ...place, unreadCount: 1, latestMessage: preview("other") }],
+      threads: [{
+        ...place, rootMessageId: "root", unreadCount: 1, latestMessage: preview("reply"),
+        root: { senderId: "u-alice", senderName: "Alice", content: "root original", createdAt: at },
+      }],
+      totalUnreadMessages: 2,
+    });
+    const cleanup = registerGlobalWsHandlers(vi.fn(), () => "/channel/conv-1", client);
+    const timeline = (scope: string) =>
+      (client.getQueryData(["messages", "conv-1", scope]) as { pages: { messages: ChatMessage[] }[] }).pages[0]!.messages;
+    const thread = () =>
+      (client.getQueryData(messageThreadQueryKey("conv-1", "root")) as { pages: { root: ChatMessage; replies: ChatMessage[] }[] }).pages[0]!;
+    try {
+      // The root's text changes everywhere it is cached; its reactions,
+      // thread summary, author and time stay, and no unread count moves.
+      wsEvents.emit("ws:message_edited", edit("root", "root edited", "2026-12-08T09:05:00.000Z"));
+      for (const scope of ["all", "general"]) {
+        expect(timeline(scope)[0]).toMatchObject({ content: "root edited", editedAt: "2026-12-08T09:05:00.000Z", reactions, thread: summary, createdAt: at, senderId: "u-alice" });
+        expect(timeline(scope)[1]!.content).toBe("other original");
+      }
+      expect(thread().root).toMatchObject({ content: "root edited", thread: summary });
+      expect((client.getQueryData(["message-context", "other"]) as { messages: ChatMessage[] }).messages[0]!.content).toBe("root edited");
+      expect(useActivityStore.getState().threads[0]).toMatchObject({ unreadCount: 1, root: { content: "root edited" } });
+      expect(useActivityStore.getState().totalUnreadMessages).toBe(2);
+
+      // A reply in the open thread panel.
+      wsEvents.emit("ws:message_edited", edit("reply", "reply edited", "2026-12-08T09:06:00.000Z", { parentMessageId: "root" }));
+      expect(thread().replies.map((m) => m.content)).toEqual(["reply edited"]);
+      expect(useActivityStore.getState().threads[0]!.latestMessage.content).toBe("reply edited");
+
+      // An older edit arriving late changes nothing.
+      wsEvents.emit("ws:message_edited", edit("root", "root stale", "2026-12-08T09:04:00.000Z"));
+      expect(timeline("all")[0]!.content).toBe("root edited");
+
+      // An edit of a message this client does not hold inserts nothing.
+      wsEvents.emit("ws:message_edited", edit("unknown", "never shown", "2026-12-08T09:07:00.000Z"));
+      expect(timeline("all").map((m) => m.id)).toEqual(["root", "other"]);
+      expect(thread().replies.map((m) => m.id)).toEqual(["reply"]);
+
+      // Deletion wins: the server can publish an edit after the deletion of
+      // the same message (edited in one session, deleted in another).
+      wsEvents.emit("ws:message_deleted", {
+        conversationId: "conv-1", messageId: "other", deletedMessageIds: ["other"],
+        threadId: null, parentMessageId: null, rootThread: null,
+      });
+      wsEvents.emit("ws:message_edited", edit("other", "other resurrected", "2026-12-08T09:08:00.000Z"));
+      for (const scope of ["all", "general"]) expect(timeline(scope).map((m) => m.id)).toEqual(["root"]);
+      expect((client.getQueryData(["message-context", "other"]) as { messages: ChatMessage[] }).messages.map((m) => m.id)).toEqual(["root"]);
+      // The Activity preview, until it is fetched again, never shows the
+      // deleted message's later text.
+      expect(useActivityStore.getState().fetchActivity).toHaveBeenCalled();
+      expect(useActivityStore.getState().items[0]!.latestMessage.content).toBe("other original");
+      // Nor does a late echo or history page bring it back with the edited text.
+      wsEvents.emit("ws:new_message", { message: msg("other", { content: "other resurrected" }), conversationType: "group" });
+      expect(timeline("all").map((m) => m.id)).toEqual(["root"]);
       expect(useActivityStore.getState().handleIncomingMessage).not.toHaveBeenCalled();
       expect(fireNotification).not.toHaveBeenCalled();
     } finally {

@@ -251,7 +251,9 @@ test("two sessions receive the body's patch; a former workspace member does not"
     const received: string[] = [];
     sockets[2]!.onmessage = e => received.push(JSON.parse(String(e.data)).type);
     const frames = Promise.all(sockets.slice(0, 2).map(ws => nextFrame(ws, "message_edited")));
-    const patch = await request("PATCH", `/messages/${room}/${id}`, author.token, text);
+    // Uppercase IDs in the path: the answer and the event carry the stored
+    // (lowercase) IDs that history gave the clients.
+    const patch = await request("PATCH", `/messages/${room.toUpperCase()}/${id.toUpperCase()}`, author.token, text);
     expect(patch).toMatchObject({ messageId: id, conversationId: room, parentMessageId: root.id, threadId: null, contentFormat: "legacy-text", parts: null, ...text });
     for (const frame of await frames) expect(frame).toMatchObject({ type: "message_edited", ...patch });
     // A round trip behind the edit on the same connection, not a timed sleep.

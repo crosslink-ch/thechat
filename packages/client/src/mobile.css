@@ -180,10 +180,16 @@
   .hermes-interaction-card textarea, .bot-request-card textarea {
     font-size: 16px;
   }
-  .chat-composer .ProseMirror {
+  .chat-composer .ProseMirror,
+  [data-message-editor] .ProseMirror {
     font-size: 16px;
     max-height: min(200px, calc(var(--app-viewport-height, 100dvh) / 4));
     overflow-wrap: anywhere;
+  }
+  /* The inline message editor's Save and Cancel are touch targets too. */
+  [data-message-editor] button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 .mobile-navigation-content {

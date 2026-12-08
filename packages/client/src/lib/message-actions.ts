@@ -1,4 +1,4 @@
-import { Copy, Link, MessageSquareText, Trash2, type LucideIcon } from "lucide-react";
+import { Copy, Link, MessageSquareText, Pencil, Trash2, type LucideIcon } from "lucide-react";
 import { isWeb } from "../platform/environment";
 
 /** What the message actions need to know about one message. */
@@ -10,6 +10,11 @@ export interface MessageActionTarget {
   text: string;
   /** Opens the message's reply thread. Absent where that makes no sense (inside a thread). */
   openThread?: () => void;
+  /**
+   * Opens the message in the inline editor. Present only on the signed-in
+   * user's own saved messages, where the conversation still takes changes.
+   */
+  requestEdit?: () => void;
   /**
    * Asks to delete the message for everyone (the confirmation). Present only
    * on the signed-in user's own saved messages, where the conversation still
@@ -67,6 +72,14 @@ export const MESSAGE_ACTIONS: readonly MessageAction[] = [
     run: (target) => navigator.clipboard.writeText(messageLink(target.messageId)!),
     done: "Link copied",
     failed: "Could not copy link. Try again.",
+  },
+  {
+    id: "edit",
+    label: "Edit message",
+    icon: Pencil,
+    toolbar: "more",
+    available: (target) => target.saved && Boolean(target.requestEdit),
+    run: (target) => target.requestEdit?.(),
   },
   // Destructive, so it stays the last entry.
   {

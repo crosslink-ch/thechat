@@ -68,6 +68,10 @@ export function useMessageSearch(
     error: string | null;
   }>({ key: null, results: [], nextCursor: null, loading: false, loadingMore: false, error: null });
   const moreController = useRef<AbortController | null>(null);
+  // Bumped when an edit can change which messages match: the shown query is
+  // asked again, quietly (its results stay until the new ones replace them).
+  const [revision, setRevision] = useState(0);
+  const refreshRef = useRef(false);
 
   // A message deleted for everyone leaves the results at once; cached pages
   // of other queries may hold it too.
@@ -79,12 +83,25 @@ export function useMessageSearch(
         return results.length === current.results.length ? current : { ...current, results };
       });
     };
+    // An edited message can stop or start matching, and its excerpt changed.
+    const onEdited = (edit: { messageId: string }) => {
+      if (isDeletedMessage(edit.messageId)) return;
+      clearMessageSearchCache();
+      refreshRef.current = true;
+      setRevision((value) => value + 1);
+    };
     wsEvents.on("ws:message_deleted", onDeleted);
-    return () => wsEvents.off("ws:message_deleted", onDeleted);
+    wsEvents.on("ws:message_edited", onEdited);
+    return () => {
+      wsEvents.off("ws:message_deleted", onDeleted);
+      wsEvents.off("ws:message_edited", onEdited);
+    };
   }, []);
 
   useEffect(() => {
     moreController.current?.abort();
+    const refresh = refreshRef.current;
+    refreshRef.current = false;
     if (!debouncedKey) {
       setState({ key: null, results: [], nextCursor: null, loading: false, loadingMore: false, error: null });
       return;
@@ -95,7 +112,7 @@ export function useMessageSearch(
       return;
     }
     const controller = new AbortController();
-    setState((current) => ({ ...current, loading: true, error: null }));
+    if (!refresh) setState((current) => ({ ...current, loading: true, error: null }));
     fetchMessageSearch(JSON.parse(debouncedKey) as MessageSearchParams, controller.signal)
       .then((answer) => {
         if (controller.signal.aborted) return;
@@ -112,7 +129,7 @@ export function useMessageSearch(
         }));
       });
     return () => controller.abort();
-  }, [debouncedKey]);
+  }, [debouncedKey, revision]);
 
   // Read in loadMore without re-creating it; updaters must stay side-effect free.
   const stateRef = useRef(state);

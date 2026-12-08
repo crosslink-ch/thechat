@@ -27,6 +27,8 @@ import {
   shouldMergeChatMessage,
 } from "./SharedChatMessage";
 import type { MessageInput } from "../lib/composer-parts";
+import { useAuthStore } from "../stores/auth";
+import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 
 const noop = () => {};
 const NO_PROGRESS: ActiveHermesInvocationProgress[] = [];
@@ -179,6 +181,16 @@ export function ChannelChatView({
     scrollToBottom();
   }, [progressInvocations, scrollToBottom]);
 
+  // Up arrow in the empty composer edits the user's last message here.
+  const selfId = useAuthStore((state) => state.user?.id);
+  const editableMessagesRef = useRef(messages);
+  editableMessagesRef.current = messages;
+  const editLastMessage = useCallback(() => {
+    const id = lastOwnMessageId(editableMessagesRef.current, selfId);
+    if (id) requestMessageEdit(id, "timeline");
+    return id !== null;
+  }, [selfId]);
+
   const handleSend = useCallback(
     (content: MessageInput, attachmentIds: string[] = []) => {
       forceNextContentScrollRef.current = true;
@@ -239,6 +251,7 @@ export function ChannelChatView({
                   threadOpen={openThreadRootId === msg.id}
                   threadUnread={unreadThreadRootIds?.has(msg.id) ?? false}
                   writable={!readOnlyNotice}
+                  mentions={mentions}
                 >
                   {msg.content && <Markdown content={msg.content} message={msg} mentions={mentionNames} />}
                 </SharedChatMessage>
@@ -284,6 +297,7 @@ export function ChannelChatView({
           }
           onStop={noop}
           mentions={mentions}
+          onEditLastMessage={editLastMessage}
           sharedUpload={
             conversationId && isAuthenticated(token) ? { conversationId, token: token ?? null } : undefined
           }

@@ -28,12 +28,14 @@ import { queryClient } from "./query-client";
 import {
   cacheIncomingMessage,
   isThreadOnlyReply,
+  patchEditedTimelineMessages,
   removeDeletedTimelineMessages,
 } from "../hooks/useChannelChat";
 import {
   cacheIncomingThreadReply,
   cacheThreadFollowing,
   messageThreadQueryKey,
+  patchEditedThreadMessages,
   removeDeletedThreadMessages,
 } from "../hooks/useMessageThread";
 import { clearMessageSearchCache } from "../hooks/useMessageSearch";
@@ -41,6 +43,7 @@ import { conversationDetailQueryKey } from "../hooks/useConversationDetail";
 import { useThreadPanelStore } from "../stores/thread-panel";
 import { showToast } from "../components/Toast";
 import { deletionMessageIds, isDeletedMessage, rememberDeletedMessages } from "./deleted-messages";
+import { forgetMessageEdits, isNewerEdit, rememberMessageEdit, withEditInList, withMessageEdit } from "./message-edits";
 import { api } from "./api";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type {
@@ -148,6 +151,7 @@ export function registerGlobalWsHandlers(
   const onMessageDeleted = (deletion: WsEvents["ws:message_deleted"]) => {
     const ids = deletionMessageIds(deletion);
     rememberDeletedMessages(ids);
+    forgetMessageEdits(ids);
     const { conversationId, parentMessageId } = deletion;
 
     // A thread whose first message went closes for everyone who has it open.
@@ -214,6 +218,65 @@ export function registerGlobalWsHandlers(
     // each person had read.
     void useActivityStore.getState().fetchActivity();
     void useNotificationsStore.getState().fetchNotifications();
+  };
+
+  // One handler for the server's event and this client's own PATCH answer.
+  // It changes only messages a cache already holds (an edit never inserts
+  // one), ignores an edit older than one already shown, and never brings a
+  // deleted message back: the server can publish an edit after a deletion.
+  // No unread state, Activity count or notification changes.
+  const onMessageEdited = (edit: WsEvents["ws:message_edited"]) => {
+    if (!rememberMessageEdit(edit)) return;
+    patchEditedTimelineMessages(messageQueryClient, edit);
+    patchEditedThreadMessages(messageQueryClient, edit);
+    // Message links and the Threads view.
+    messageQueryClient.setQueriesData<MessageContext>({ queryKey: ["message-context"] }, (context) => {
+      if (!context?.messages) return context;
+      const messages = withEditInList(context.messages, edit);
+      return messages === context.messages ? context : { ...context, messages };
+    });
+    messageQueryClient.setQueriesData<InfiniteData<FollowedThreadsPage>>(
+      { queryKey: ["followed-threads"] },
+      (window) => {
+        if (!window?.pages) return window;
+        let changed = false;
+        const pages = window.pages.map((page) => {
+          let pageChanged = false;
+          const items = page.items.map((thread) => {
+            const root = withMessageEdit(thread.root, edit);
+            const latestReplies = withEditInList(thread.latestReplies, edit);
+            if (root === thread.root && latestReplies === thread.latestReplies) return thread;
+            pageChanged = true;
+            return { ...thread, root, latestReplies };
+          });
+          if (!pageChanged) return page;
+          changed = true;
+          return { ...page, items };
+        });
+        return changed ? { ...window, pages } : window;
+      },
+    );
+    // Activity previews show the current text; counts stay as they are.
+    const activity = useActivityStore.getState();
+    const previewEdited = <T extends { content: string; editedAt?: string | null }>(preview: T): T =>
+      isNewerEdit(preview, edit) ? { ...preview, content: edit.content, editedAt: edit.editedAt } : preview;
+    let activityChanged = false;
+    const items = activity.items.map((item) => {
+      if (item.latestMessage.id !== edit.messageId) return item;
+      const latestMessage = previewEdited(item.latestMessage);
+      if (latestMessage === item.latestMessage) return item;
+      activityChanged = true;
+      return { ...item, latestMessage };
+    });
+    const threads = (activity.threads ?? []).map((thread) => {
+      const root = thread.rootMessageId === edit.messageId ? previewEdited(thread.root) : thread.root;
+      const latestMessage =
+        thread.latestMessage.id === edit.messageId ? previewEdited(thread.latestMessage) : thread.latestMessage;
+      if (root === thread.root && latestMessage === thread.latestMessage) return thread;
+      activityChanged = true;
+      return { ...thread, root, latestMessage };
+    });
+    if (activityChanged) useActivityStore.setState({ items, threads });
   };
 
   const onPresenceSnapshot = ({
@@ -682,6 +745,7 @@ export function registerGlobalWsHandlers(
   wsEvents.on("ws:thread_follow_updated", onThreadFollowUpdated);
   wsEvents.on("ws:message_reactions_updated", onMessageReactionsUpdated);
   wsEvents.on("ws:message_deleted", onMessageDeleted);
+  wsEvents.on("ws:message_edited", onMessageEdited);
   wsEvents.on("ws:member_joined", onMemberJoined);
   wsEvents.on("ws:member_role_changed", onMemberRoleChanged);
   wsEvents.on("ws:member_updated", onMemberUpdated);
@@ -707,6 +771,7 @@ export function registerGlobalWsHandlers(
     wsEvents.off("ws:thread_follow_updated", onThreadFollowUpdated);
     wsEvents.off("ws:message_reactions_updated", onMessageReactionsUpdated);
     wsEvents.off("ws:message_deleted", onMessageDeleted);
+    wsEvents.off("ws:message_edited", onMessageEdited);
     wsEvents.off("ws:member_joined", onMemberJoined);
     wsEvents.off("ws:member_role_changed", onMemberRoleChanged);
     wsEvents.off("ws:member_updated", onMemberUpdated);

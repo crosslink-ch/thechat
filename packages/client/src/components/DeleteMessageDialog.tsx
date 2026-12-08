@@ -17,7 +17,7 @@ import { buttonClass, dialogContentClass, dialogOverlayClass, dialogTitleClass, 
 /** The server's answer when other people replied in the message's thread. */
 const OTHERS_REPLIED_CODE = "THREAD_HAS_OTHER_REPLIES";
 /** Why a thread's first message cannot go. */
-export const OTHERS_REPLIED_TEXT = "Others have replied in this thread, so it cannot be deleted.";
+export const OTHERS_REPLIED_TEXT = "Others have replied in this thread, so it cannot be deleted. You can edit it instead.";
 /** Error toasts are sentences: give them time to be read. */
 const ERROR_TOAST_MS = 4000;
 

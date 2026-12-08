@@ -1,15 +1,23 @@
 import type { ChatMessage } from "@thechat/shared";
 import { MessageSquareText } from "lucide-react";
-import { useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useMessageGestures } from "../hooks/useMessageGestures";
 import { useMessageReactions } from "../hooks/useMessageReactions";
 import { useProfilePicture } from "../hooks/useProfilePicture";
 import { useBotAppearance } from "../lib/bot-appearance";
 import { availableMessageActions } from "../lib/message-actions";
 import { useAuthStore } from "../stores/auth";
+import {
+  startEditingRow,
+  stopEditingRow,
+  useMessageEditStore,
+  type MessageSurface,
+} from "../stores/message-edit";
 import { useMessageToolbarStore, usingKeyboard } from "../stores/message-toolbar";
 import { Avatar } from "./Avatar";
 import { requestMessageDeletion } from "./DeleteMessageDialog";
+import type { MentionUser } from "./MentionList";
+import { MessageEditor } from "./MessageEditor";
 import { MessageActionSheet, type MessageSheetView } from "./MessageActionSheet";
 import { MessageActionsToolbar, MESSAGE_TOOLBAR_QUERY } from "./MessageActionsToolbar";
 import { dismissMessageGestureHint } from "./MessageGestureHint";
@@ -88,9 +96,13 @@ interface SharedChatMessageProps {
   hideThreadActions?: boolean;
   /**
    * The conversation takes changes here (not an archived channel, not a
-   * read-only view): the signed-in user may delete their own message.
+   * read-only view): the signed-in user may edit and delete their own message.
    */
   writable?: boolean;
+  /** Where this row is: Up arrow in that surface's composer edits in that surface. */
+  surface?: MessageSurface;
+  /** People the inline editor's @ menu offers. */
+  mentions?: MentionUser[];
 }
 
 export function SharedChatMessage({
@@ -105,6 +117,8 @@ export function SharedChatMessage({
   threadUnread = false,
   hideThreadActions = false,
   writable = false,
+  surface = "timeline",
+  mentions,
 }: SharedChatMessageProps) {
   // Replies attach to the root, so a reply shown in the timeline (also sent
   // to the conversation) opens its root's thread.
@@ -140,24 +154,42 @@ export function SharedChatMessage({
     : undefined;
   const saved = !message.id.startsWith("optimistic:") && !message.interim;
   const ownMessage = useAuthStore((state) => Boolean(state.user) && state.user!.id === message.senderId);
+  const changeable = writable && saved && ownMessage;
+  // Keyed by row, not message: a thread's root shows in the conversation and
+  // in the thread panel at the same time.
+  const rowKey = useId();
+  // The inline editor: one row at a time, opened from the actions or by Up
+  // arrow in this surface's empty composer.
+  const editing = useMessageEditStore((state) => changeable && state.editingRow === rowKey);
+  const editRequested = useMessageEditStore(
+    (state) => changeable && state.request?.messageId === message.id && state.request.surface === surface,
+  );
+  useEffect(() => {
+    if (editRequested) startEditingRow(rowKey);
+  }, [editRequested, rowKey]);
+  useEffect(() => () => stopEditingRow(rowKey), [rowKey]);
   const actionTarget = {
     messageId: message.id,
     saved,
     text: message.content ?? "",
     openThread,
-    requestDelete: writable && saved && ownMessage ? () => requestMessageDeletion(message) : undefined,
+    requestEdit: changeable
+      ? () => {
+          useMessageToolbarStore.getState().setLocked(rowKey, false);
+          startEditingRow(rowKey);
+        }
+      : undefined,
+    requestDelete: changeable ? () => requestMessageDeletion(message) : undefined,
   };
   const actions = availableMessageActions(actionTarget);
   const hasActions = reactions.canReact || actions.length > 0;
   // Mouse and trackpad: one floating toolbar on the hovered or keyboard
   // focused message. Touch: no buttons; holding the message opens its
   // actions in a sheet, and swiping it to the right opens its thread.
+  // While the message is edited, it has no toolbar and no gestures.
   const hoverDevice = useMediaQuery(MESSAGE_TOOLBAR_QUERY);
-  const hoverToolbar = hoverDevice && hasActions;
+  const hoverToolbar = hoverDevice && hasActions && !editing;
   const touchActions = !hoverDevice && hasActions;
-  // Keyed by row, not message: a thread's root shows in the conversation and
-  // in the thread panel at the same time.
-  const rowKey = useId();
   const toolbarActive = useMessageToolbarStore(
     (state) => hoverToolbar && state.activeId === rowKey,
   );
@@ -214,15 +246,15 @@ export function SharedChatMessage({
   };
   const gestures = useMessageGestures({
     rowRef,
-    touch: touchActions,
-    onHold: hasActions
+    touch: touchActions && !editing,
+    onHold: hasActions && !editing
       ? () => {
           dismissMessageGestureHint();
           openSheet("actions", false);
         }
       : undefined,
     onSwipe:
-      touchActions && openThread
+      touchActions && openThread && !editing
         ? () => {
             dismissMessageGestureHint();
             openThread();
@@ -245,6 +277,7 @@ export function SharedChatMessage({
       data-actions-active={toolbarActive ? "true" : undefined}
       data-message-touch={touchActions ? "true" : undefined}
       data-sheet-open={sheet.open ? "true" : undefined}
+      data-message-editing={editing ? "true" : undefined}
       className={`group/message group relative flex gap-2.5 px-5 transition-colors duration-100 ${
         highlighted || sheet.open
           ? "bg-accent/[0.12] shadow-[inset_3px_0_0_var(--color-accent)]"
@@ -302,6 +335,7 @@ export function SharedChatMessage({
             >
               {displayTime}
             </time>
+            <EditedLabel editedAt={message.editedAt} />
           </div>
         )}
         {message.alsoSentToConversation && message.parentMessageId && !hideThreadActions && (
@@ -321,7 +355,19 @@ export function SharedChatMessage({
             )}
           </div>
         )}
-        {children}
+        {editing ? (
+          <MessageEditor message={message} mentions={mentions} onClose={() => stopEditingRow(rowKey)} />
+        ) : (
+          <>
+            {children}
+            {/* A grouped row has no header: the label follows the text. */}
+            {merged && message.editedAt && (
+              <div className="-mt-0.5 leading-4">
+                <EditedLabel editedAt={message.editedAt} />
+              </div>
+            )}
+          </>
+        )}
         <SharedMessageAttachments attachments={message.attachments ?? []} />
         {message.thread && !message.parentMessageId && onOpenThread && !hideThreadActions && (
           <ThreadReplySummary
@@ -348,7 +394,7 @@ export function SharedChatMessage({
             fromButton={sheet.fromButton}
             onOpenChange={(open) => (open ? openSheet("actions", true) : closeSheet())}
             onShowPicker={() => setSheet((current) => ({ ...current, view: "picker" }))}
-            trigger={touchActions}
+            trigger={touchActions && !editing}
             senderName={message.senderName}
             preview={messagePreview(message)}
             reactions={reactions}
@@ -371,6 +417,22 @@ export function SharedChatMessage({
         )}
       </div>
     </div>
+  );
+}
+
+/** "(edited)" next to the time, with the edit time on hover. */
+function EditedLabel({ editedAt }: { editedAt?: string | null }) {
+  if (!editedAt) return null;
+  const when = formatFullMessageTimestamp(editedAt);
+  return (
+    <span
+      data-message-edited={editedAt}
+      title={`Edited ${when}`}
+      className="cursor-default text-[0.714rem] text-text-dimmed"
+    >
+      (edited)
+      <span className="sr-only">, {when}</span>
+    </span>
   );
 }
 

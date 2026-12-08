@@ -9,6 +9,7 @@ import type {
   AuthUser,
   ChatMessage,
   MessageDeletion,
+  MessageEdit,
   MessageThreadPage,
   MessageThreadSummary,
 } from "@thechat/shared";
@@ -16,6 +17,7 @@ import { api } from "../lib/api";
 import { authHeaders, edenErrorMessage } from "../lib/eden";
 import { isAuthenticated } from "../lib/auth-identity";
 import { isDeletedMessage, withoutDeletedMessages } from "../lib/deleted-messages";
+import { withEditInList, withLatestEdit, withLatestEdits, withMessageEdit } from "../lib/message-edits";
 import { recordRecentReaction } from "../stores/recent-reactions";
 import { cacheRootThreadSummary, withThreadSummary } from "./useChannelChat";
 import {
@@ -58,9 +60,33 @@ export function cacheIncomingThreadReply(
   if (clientMessageId) acknowledgedClientIds.set(clientMessageId, message.id);
   // A late echo of a deleted reply, or a reply in a deleted thread.
   if (isDeletedMessage(message.id) || isDeletedMessage(message.parentMessageId)) return;
+  // An echo that left the server before an edit shows the edited text.
+  const reply = withLatestEdit(message);
   queryClient.setQueryData<ThreadWindow>(
     messageThreadQueryKey(message.conversationId, message.parentMessageId),
-    (previous) => appendReply(previous, message, rootThread),
+    (previous) => appendReply(previous, reply, rootThread),
+  );
+}
+
+/**
+ * Give an edited message its new body in the loaded reply threads of its
+ * conversation, as their first message or as a reply. Nothing is inserted.
+ */
+export function patchEditedThreadMessages(queryClient: QueryClient, edit: MessageEdit) {
+  queryClient.setQueriesData<ThreadWindow>(
+    { queryKey: ["message-thread", edit.conversationId] },
+    (previous) => {
+      if (!previous?.pages) return previous;
+      let changed = false;
+      const pages = previous.pages.map((page) => {
+        const root = withMessageEdit(page.root, edit);
+        const replies = withEditInList(page.replies, edit);
+        if (root === page.root && replies === page.replies) return page;
+        changed = true;
+        return { ...page, root, replies };
+      });
+      return changed ? { ...previous, pages } : previous;
+    },
   );
 }
 
@@ -133,9 +159,10 @@ async function fetchThreadPage(
     throw new Error(edenErrorMessage(error, "Failed to load the thread"));
   }
   const page = data as MessageThreadPage;
-  // An answer that left the server before a reply was deleted.
-  const replies = withoutDeletedMessages(page.replies);
-  return replies === page.replies ? page : { ...page, replies };
+  // An answer that left the server before a reply was deleted or edited.
+  const root = withLatestEdit(page.root);
+  const replies = withLatestEdits(withoutDeletedMessages(page.replies));
+  return replies === page.replies && root === page.root ? page : { ...page, root, replies };
 }
 
 interface LocalReply {
