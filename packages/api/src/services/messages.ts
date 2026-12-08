@@ -382,7 +382,6 @@ export async function sendMessage(
 
         await rejectRetiredSendKey(tx, userId, clientMessageId);
 
-        if (quote) await bindQuote(tx, inserted.id, conversationId, quote);
         await recordThreadReply(tx, inserted);
         await recordReplyAwareUnreads(tx, inserted);
 
@@ -402,6 +401,10 @@ export async function sendMessage(
             })
             .where(eq(conversationThreads.id, threadId));
         }
+
+        // Take the source lock after the thread/task writes. A concurrent
+        // source deletion can lock a task before locking its messages.
+        if (quote) await bindQuote(tx, inserted.id, conversationId, quote);
 
         const targetBotIds =
           participant.senderType === "bot"
@@ -840,12 +843,12 @@ function normalizeClientMessageId(value: string) {
   return normalized;
 }
 
-export function toChatMessage(
+function toChatMessage(
   row: PublicMessageRow,
   messageAttachments: ChatMessage["attachments"],
   reactions: NonNullable<ChatMessage["reactions"]>,
-  thread?: MessageThreadSummary,
-  quote: MessageQuote | null = null,
+  thread: MessageThreadSummary | undefined,
+  quote: MessageQuote | null,
 ): ChatMessage {
   return {
     id: row.id,

@@ -26,7 +26,7 @@ export function selectionHash(quote?: MessageQuoteDraft | null) {
 export async function bindQuote(tx: Tx, messageId: string, conversationId: string, quote: MessageQuoteDraft) {
   const [source] = await tx.select({ editedAt: messages.editedAt }).from(messages)
     .where(and(eq(messages.id, quote.messageId), eq(messages.conversationId, conversationId)))
-    .for("share");
+    .for("key share"); // Block deletion, not unrelated reply-count updates.
   if (!source) throw new ServiceError("The quoted message is not in this conversation", 400);
   await tx.insert(messageQuotes).values({
     messageId, sourceId: quote.messageId, selection: quote.text, sourceEditedAt: source.editedAt,

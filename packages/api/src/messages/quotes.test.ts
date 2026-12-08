@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import type { WsServerEvent } from "@thechat/shared";
-import { inArray, or } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { queueJobs } from "../async/job-schema";
 import { activityRoutes } from "../activity";
@@ -8,7 +8,7 @@ import { authRoutes } from "../auth";
 import { botRoutes } from "../bots";
 import { conversationRoutes } from "../conversations";
 import { db } from "../db";
-import { users, workspaces } from "../db/schema";
+import { messageQuotes, users, workspaces } from "../db/schema";
 import { inviteRoutes } from "../invites";
 import { searchRoutes } from "../search";
 import { workspaceRoutes } from "../workspaces";
@@ -109,6 +109,22 @@ test("whole quotes follow source edits; selections are withheld; deleting the so
   // A replay succeeds, but a new quote cannot refer to the now-missing source.
   await request("POST", path, bob.token, { ...wholeSend, clientMessageId: crypto.randomUUID() }, 400);
   expect((await request("GET", path, bob.token)).map((row: { id: string }) => row.id)).toEqual([whole.id, selection.id]);
+});
+
+test("deleting a root clears a selection from its cascaded reply without deleting the independent quote", async () => {
+  const { alice, bob, channelId } = await fixture();
+  const path = `/messages/${channelId}`;
+  const root = await request("POST", path, alice.token, { content: "Old schedule" });
+  const source = await request("POST", path, alice.token, { parentMessageId: root.id, content: "Meet on Tuesday" });
+  const sent = await request("POST", path, bob.token, {
+    content: "Is that confirmed?", quote: { messageId: source.id, text: "Tuesday" },
+  });
+  const deletion = await request("DELETE", `${path}/${root.id}`, alice.token);
+  expect(deletion.deletedMessageIds.sort()).toEqual([root.id, source.id].sort());
+  expect(await request("GET", path, bob.token)).toMatchObject([{ id: sent.id, content: "Is that confirmed?",
+    quote: { messageId: source.id, status: "deleted", text: null } }]);
+  // The text is gone, not merely filtered from the API response.
+  expect(await db.select().from(messageQuotes).where(eq(messageQuotes.messageId, sent.id))).toEqual([]);
 });
 
 test("a retry key binds the source, selection and quote kind even when the visible text is identical", async () => {
