@@ -243,7 +243,7 @@ describe("attachment lifecycle", () => {
         }
       }
 
-      async function attach(fileName: string, token: string, parentMessageId?: string) {
+      async function attach(fileName: string, token: string, parentMessageId?: string, alsoSendToConversation = false) {
         const bytes = Buffer.from(`Contents of ${fileName}`);
         const reservation = await request("POST", "/attachments", {
           conversationId, fileName, mediaType: "text/plain", sizeBytes: bytes.length,
@@ -265,7 +265,7 @@ describe("attachment lifecycle", () => {
           expect((await s3.headObject(version))?.versionId).toBe(version.versionId);
         }
         const sent = await request("POST", messagePath, {
-          content: "", attachmentIds: [row.id], parentMessageId,
+          content: "", attachmentIds: [row.id], parentMessageId, alsoSendToConversation,
         }, token);
         expect(sent.status).toBe(200);
         expect(sent.body.attachments[0].id).toBe(row.id);
@@ -275,8 +275,20 @@ describe("attachment lifecycle", () => {
       setAttachmentObjectStoreForTests(s3);
       try {
         const root = await attach("root.txt", author.token);
-        const reply = await attach("reply.txt", member.token, root.messageId);
+        const reply = await attach("reply.txt", author.token, root.messageId);
         const keep = await attach("other.txt", author.token);
+
+        for (const broadcast of [false, true]) {
+          const peer = await attach("review.txt", member.token, root.messageId, broadcast);
+          const refused = await request("DELETE", `${messagePath}/${root.messageId}`, undefined, author.token);
+          expect(refused.status).toBe(409);
+          expect(refused.body.code).toBe("THREAD_HAS_OTHER_REPLIES");
+          for (const file of [root, reply, peer]) {
+            expect((await request("GET", `/attachments/${file.id}/download`, undefined, member.token)).status).toBe(200);
+            for (const version of file.versions) expect((await s3.headObject(version))?.versionId).toBe(version.versionId);
+          }
+          expect((await request("DELETE", `${messagePath}/${peer.messageId}`, undefined, member.token)).status).toBe(200);
+        }
 
         expect((await request("DELETE", `${messagePath}/${root.messageId}`, undefined, author.token)).status).toBe(200);
         for (const file of [root, reply]) {
