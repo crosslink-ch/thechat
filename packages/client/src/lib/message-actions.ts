@@ -1,4 +1,4 @@
-import { Copy, Link, MessageSquareText, type LucideIcon } from "lucide-react";
+import { Copy, Link, MessageSquareText, Trash2, type LucideIcon } from "lucide-react";
 import { isWeb } from "../platform/environment";
 
 /** What the message actions need to know about one message. */
@@ -10,6 +10,12 @@ export interface MessageActionTarget {
   text: string;
   /** Opens the message's reply thread. Absent where that makes no sense (inside a thread). */
   openThread?: () => void;
+  /**
+   * Asks to delete the message for everyone (the confirmation). Present only
+   * on the signed-in user's own saved messages, where the conversation still
+   * takes changes.
+   */
+  requestDelete?: () => void;
 }
 
 export interface MessageAction {
@@ -24,6 +30,8 @@ export interface MessageAction {
   done?: string;
   /** Shown under the message when the action failed. */
   failed?: string;
+  /** Destroys something: drawn in the danger colour, after the other actions. */
+  destructive?: boolean;
 }
 
 /**
@@ -59,6 +67,16 @@ export const MESSAGE_ACTIONS: readonly MessageAction[] = [
     run: (target) => navigator.clipboard.writeText(messageLink(target.messageId)!),
     done: "Link copied",
     failed: "Could not copy link. Try again.",
+  },
+  // Destructive, so it stays the last entry.
+  {
+    id: "delete",
+    label: "Delete message",
+    icon: Trash2,
+    toolbar: "more",
+    destructive: true,
+    available: (target) => target.saved && Boolean(target.requestDelete),
+    run: (target) => target.requestDelete?.(),
   },
 ];
 
