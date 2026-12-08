@@ -244,7 +244,38 @@ export interface StreamResult {
 
 // -- Human-to-Human Chat Types --
 
+export const MESSAGE_QUOTE_MAX_LENGTH = 4_000;
+
+/** Omit text to quote the whole message (not just the first 4,000 characters). */
+export interface MessageQuoteDraft {
+  messageId: string;
+  text?: string;
+}
+
+export interface MessageQuote {
+  messageId: string;
+  kind: "selection" | "whole";
+  status: "available" | "edited" | "deleted";
+  text: string | null;
+  sourceEditedAt: string | null;
+}
+
+export interface BotMessageQuote {
+  messageId: string;
+  text: string;
+  senderId: string | null;
+  senderName: string | null;
+}
+
+/** Canonicalize copied display text the same way on desktop and phones. */
+export function normalizeQuoteText(text: string): string {
+  return text.normalize("NFC").replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .replace(/[ \t\u00a0]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export interface ChatMessage {
+  quote?: MessageQuote | null;
   id: string;
   conversationId: string;
   threadId: string | null;
@@ -356,6 +387,7 @@ export interface MessageSearchHit {
   senderType: "human" | "bot";
   /** Plain-text excerpt around the first match. */
   snippet: string;
+  quote?: MessageQuote | null;
   editedAt?: string | null;
   createdAt: string;
 }
@@ -506,6 +538,7 @@ export interface ConversationDetail {
 }
 
 export interface ActivityLatestMessage {
+  quote?: MessageQuote | null;
   editedAt?: string | null;
   id: string;
   threadId: string | null;
@@ -538,6 +571,7 @@ export interface ActivityThreadItem {
   workspaceName: string;
   rootMessageId: string;
   root: {
+    quote?: MessageQuote | null;
     editedAt?: string | null;
     senderId: string;
     senderName: string;
@@ -632,6 +666,7 @@ export type WsClientEvent =
       alsoSendToConversation?: boolean;
       clientMessageId?: string;
       attachmentIds?: string[];
+      quote?: MessageQuoteDraft | null;
     }
   | {
       type: "typing";
@@ -734,6 +769,7 @@ export interface WebhookPayload {
     threadId: string | null;
     senderId: string;
     senderName: string;
+    quote: BotMessageQuote | null;
     attachments: ChatAttachment[];
     createdAt: string;
   };

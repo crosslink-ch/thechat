@@ -41,6 +41,7 @@ import {
 } from "./channel-membership";
 export { setChannelArchived } from "./channel-membership";
 import { requireConversationMutationAccess } from "./conversation-mutation-access";
+import { quotesForMessages } from "./message-quotes";
 import { ServiceError } from "./errors";
 import { canUserAccessAttachments } from "./messages";
 import {
@@ -290,6 +291,8 @@ export async function listUserDms(workspaceId: string, userId: string) {
         senderId: messages.senderId,
         content: messages.content,
         editedAt: messages.editedAt,
+        quoteSourceId: messages.quoteSourceId,
+        quoteSelectionHash: messages.quoteSelectionHash,
         createdAt: messages.createdAt,
         senderName: users.name,
       })
@@ -322,6 +325,7 @@ export async function listUserDms(workspaceId: string, userId: string) {
             content: lastMsg.content,
             editedAt: lastMsg.editedAt?.toISOString() ?? null,
             attachments: lastMessageAttachments,
+            quote: (await quotesForMessages([lastMsg])).get(lastMsg.id) ?? null,
             createdAt: lastMsg.createdAt.toISOString(),
           }
         : null,

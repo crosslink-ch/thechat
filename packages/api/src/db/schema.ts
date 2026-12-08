@@ -266,6 +266,10 @@ export const messages = pgTable(
     // delivery semantics without retaining any previous message text.
     originalBodyHash: varchar("original_body_hash", { length: 64 }),
     originalMentionIds: uuid("original_mention_ids").array(),
+    // Keep the source ID for deleted-card rendering and exact send retries.
+    // The FK-protected live relation (including selected text) is below.
+    quoteSourceId: uuid("quote_source_id"),
+    quoteSelectionHash: varchar("quote_selection_hash", { length: 64 }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -296,6 +300,14 @@ export const messages = pgTable(
     ),
   ]
 );
+
+/** Exists only while BOTH messages exist. Never keep a deleted source's text. */
+export const messageQuotes = pgTable("message_quotes", {
+  messageId: uuid("message_id").primaryKey().references(() => messages.id, { onDelete: "cascade" }),
+  sourceId: uuid("source_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  selection: varchar("selection", { length: 4000 }),
+  sourceEditedAt: timestamp("source_edited_at", { withTimezone: true }),
+}, (t) => [index("message_quotes_source_idx").on(t.sourceId)]);
 
 /** Retire a send key on hard deletion without retaining any message data. */
 export const deletedMessageKeys = pgTable(

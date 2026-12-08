@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type {
   ChatMessage,
+  MessageQuote,
+  MessageQuoteDraft,
   FollowedThread,
   FollowedThreadsPage,
   MessageThreadPage,
@@ -46,6 +48,7 @@ import {
 } from "./message-parts";
 import { inputPartsSignature } from "@thechat/shared";
 import { messageReactionsByMessageIds } from "./message-reactions";
+import { bindQuote, quotesForMessages, selectionHash } from "./message-quotes";
 import { recordMessageUnreads } from "./activity";
 import {
   mainTimelineCondition,
@@ -75,6 +78,8 @@ export const publicMessageColumns = {
   contentFormat: messages.contentFormat,
   parts: messages.parts,
   editedAt: messages.editedAt,
+  quoteSourceId: messages.quoteSourceId,
+  quoteSelectionHash: messages.quoteSelectionHash,
   interim: messages.interim,
   createdAt: messages.createdAt,
   senderName: users.name,
@@ -95,6 +100,8 @@ type PublicMessageRow = {
   content: string;
   contentFormat?: typeof messages.$inferSelect.contentFormat;
   parts: typeof messages.$inferSelect.parts;
+  quoteSourceId: string | null;
+  quoteSelectionHash: string | null;
   interim?: boolean;
   editedAt: Date | null;
   createdAt: Date;
@@ -107,12 +114,13 @@ export async function hydrateMessages(
   includeAttachments: boolean,
 ): Promise<ChatMessage[]> {
   const ids = rows.map((row) => row.id);
-  const [attachmentMap, reactionMap, threadMap] = await Promise.all([
+  const [attachmentMap, reactionMap, threadMap, quoteMap] = await Promise.all([
     includeAttachments
       ? attachmentsByMessageIds(ids)
       : Promise.resolve(new Map<string, NonNullable<ChatMessage["attachments"]>>()),
     messageReactionsByMessageIds(ids, viewerId),
     threadSummariesForRows(rows),
+    quotesForMessages(rows),
   ]);
   return rows.map((row) =>
     toChatMessage(
@@ -120,6 +128,7 @@ export async function hydrateMessages(
       attachmentMap.get(row.id) ?? [],
       reactionMap.get(row.id) ?? [],
       threadMap.get(row.id),
+      quoteMap.get(row.id) ?? null,
     ),
   );
 }
@@ -226,12 +235,15 @@ export async function sendMessage(
     alsoSendToConversation?: boolean;
     clientMessageId?: string | null;
     attachmentIds?: string[];
+    quote?: MessageQuoteDraft | null;
     afterWorkspaceLocked?: () => Promise<void>;
   } = {},
 ) {
   const body: MessageBody =
     typeof input === "string" ? { format: "legacy-text", content: input } : input;
   const attachmentIds = options.attachmentIds ?? [];
+  const quote = options.quote;
+  const quoteSelectionHash = selectionHash(quote);
   const config = loadAttachmentConfig();
   if (!messageBodyHasText(body) && attachmentIds.length === 0) {
     throw new ServiceError(
@@ -312,6 +324,7 @@ export async function sendMessage(
             parentMessageId,
             body,
             attachmentIds,
+            quote,
           });
           return {
             message: existing,
@@ -336,6 +349,8 @@ export async function sendMessage(
             content: canonical.content,
             contentFormat: canonical.contentFormat,
             parts: canonical.parts,
+            quoteSourceId: quote?.messageId,
+            quoteSelectionHash,
           })
           .onConflictDoNothing({
             target: [messages.senderId, messages.clientMessageId],
@@ -355,6 +370,7 @@ export async function sendMessage(
             parentMessageId,
             body,
             attachmentIds,
+            quote,
           });
           return {
             message: raced,
@@ -366,6 +382,7 @@ export async function sendMessage(
 
         await rejectRetiredSendKey(tx, userId, clientMessageId);
 
+        if (quote) await bindQuote(tx, inserted.id, conversationId, quote);
         await recordThreadReply(tx, inserted);
         await recordReplyAwareUnreads(tx, inserted);
 
@@ -449,6 +466,7 @@ export async function sendMessage(
         attachmentMap.get(result.message.id) ?? [],
         reactions,
         ownSummary,
+        (await quotesForMessages([result.message])).get(result.message.id) ?? null,
       );
       span.setAttribute("thechat.message.idempotent_replay", result.duplicate);
       span.setAttribute(
@@ -676,6 +694,7 @@ export async function assertIdempotentCommandMatches(
     parentMessageId?: string | null;
     /** Legacy text or the request's canonical body. */
     body: MessageBody | string;
+    quote?: MessageQuoteDraft | null;
     attachmentIds: string[];
   },
 ) {
@@ -694,6 +713,8 @@ export async function assertIdempotentCommandMatches(
     existing.threadId !== command.threadId ||
     (command.parentMessageId !== undefined &&
       (existing.parentMessageId ?? null) !== command.parentMessageId) ||
+    existing.quoteSourceId !== (command.quote?.messageId ?? null) ||
+    existing.quoteSelectionHash !== selectionHash(command.quote) ||
     !sameMessageBody(existing, body) ||
     existingAttachmentIds.length !== command.attachmentIds.length ||
     existingAttachmentIds.some(
@@ -824,6 +845,7 @@ export function toChatMessage(
   messageAttachments: ChatMessage["attachments"],
   reactions: NonNullable<ChatMessage["reactions"]>,
   thread?: MessageThreadSummary,
+  quote: MessageQuote | null = null,
 ): ChatMessage {
   return {
     id: row.id,
@@ -833,6 +855,7 @@ export function toChatMessage(
     senderName: row.senderName,
     senderType: row.senderType,
     editedAt: row.editedAt?.toISOString() ?? null,
+    quote,
     content: row.content,
     ...(row.contentFormat === "parts-v1" ? { contentFormat: "parts-v1" as const } : {}),
     parts: row.parts ?? null,

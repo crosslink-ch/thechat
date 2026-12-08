@@ -24,6 +24,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "../db/schema";
+import { quotesForMessages } from "./message-quotes";
 import { ServiceError } from "./errors";
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -92,6 +93,8 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
       senderType: users.type,
       content: messages.content,
       editedAt: messages.editedAt,
+      quoteSourceId: messages.quoteSourceId,
+      quoteSelectionHash: messages.quoteSelectionHash,
       createdAt: messages.createdAt,
       parentMessageId: messages.parentMessageId,
       alsoSentToConversation: messages.alsoSentToConversation,
@@ -100,6 +103,8 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
       rootContent: rootMessages.content,
       rootCreatedAt: rootMessages.createdAt,
       rootEditedAt: rootMessages.editedAt,
+      rootQuoteSourceId: rootMessages.quoteSourceId,
+      rootQuoteSelectionHash: rootMessages.quoteSelectionHash,
     })
     .from(messageUnreads)
     .innerJoin(messages, eq(messages.id, messageUnreads.messageId))
@@ -122,6 +127,11 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
     .where(eq(messageUnreads.userId, userId))
     .orderBy(desc(messages.createdAt), desc(messages.id));
 
+  const quotes = await quotesForMessages(rows.flatMap(row => [
+    { id: row.messageId, quoteSourceId: row.quoteSourceId, quoteSelectionHash: row.quoteSelectionHash },
+    ...(row.parentMessageId && row.rootQuoteSourceId ? [{ id: row.parentMessageId,
+      quoteSourceId: row.rootQuoteSourceId, quoteSelectionHash: row.rootQuoteSelectionHash }] : []),
+  ]));
   const grouped = new Map<string, ActivityItem & { unreadThreadIds: (string | null)[] }>();
   const unreadScopes = new Map<string, Set<string | null>>();
   const threads = new Map<string, ActivityThreadItem>();
@@ -151,6 +161,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
           senderId: row.rootSenderId ?? row.senderId,
           senderName: row.rootSenderName ?? row.senderName,
           content: row.rootContent ?? "",
+          quote: quotes.get(row.parentMessageId) ?? null,
           editedAt: row.rootEditedAt?.toISOString() ?? null,
           createdAt: (row.rootCreatedAt ?? row.createdAt).toISOString(),
         },
@@ -163,6 +174,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
           senderName: row.senderName,
           senderType: row.senderType,
           content: row.content,
+          quote: quotes.get(row.messageId) ?? null,
           editedAt: row.editedAt?.toISOString() ?? null,
           createdAt: row.createdAt.toISOString(),
         },
@@ -200,6 +212,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
         senderName: row.senderName,
         senderType: row.senderType,
         content: row.content,
+        quote: quotes.get(row.messageId) ?? null,
         editedAt: row.editedAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
       },

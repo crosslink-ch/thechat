@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { z } from "zod";
+import { messageQuoteSchema } from "../services/message-quotes";
 import { resolveRequestUser } from "../auth/middleware";
 import { browserAuthPolicy } from "../auth/browser";
 import { ServiceError } from "../services/errors";
@@ -33,6 +34,7 @@ const sendSchema = z.object({
   parentMessageId: z.string().uuid().nullable().optional(),
   /** Also show the reply in the conversation's main timeline. */
   alsoSendToConversation: z.boolean().optional(),
+  quote: messageQuoteSchema,
   attachmentIds: z.array(z.string().uuid()).max(25).default([]),
 }).transform((value, ctx) => {
   const resolved = messageBodyFromRequest(value);
@@ -263,6 +265,7 @@ export const messageRoutes = new Elysia({ prefix: "/messages" })
               alsoSendToConversation: parsed.data.alsoSendToConversation,
               clientMessageId: parsed.data.clientMessageId,
               attachmentIds: parsed.data.attachmentIds,
+              quote: parsed.data.quote,
             },
           );
           setHttpResponseStatus(span, set.status);
