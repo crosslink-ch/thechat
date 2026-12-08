@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   MESSAGE_PARTS_LIMITS,
@@ -213,6 +214,12 @@ export function storedReferenceIds(message: {
 }): string[] {
   if (message.contentFormat !== PARTS_V1 || !Array.isArray(message.parts)) return [];
   return referencedUserIds(message.parts as StoredChatPart[]);
+}
+
+/** Retry keys describe the original send, not a later edit. Include the
+ * format so a plain text body can never collide with serialized parts. */
+export function sendBodyHash(format: MessageContentFormat, signature: string) {
+  return createHash("sha256").update(format).update("\0").update(signature).digest("hex");
 }
 
 /** Stored parts in a form comparable with an incoming command. */

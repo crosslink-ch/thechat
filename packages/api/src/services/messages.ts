@@ -39,6 +39,7 @@ import { resolveMessageBotTargetIds } from "./message-bot-targets";
 import {
   canonicalizeMessageBody,
   messageBodyHasText,
+  sendBodyHash,
   storedPartsSignature,
   type CanonicalMessageBody,
   type MessageBody,
@@ -73,6 +74,7 @@ export const publicMessageColumns = {
   content: messages.content,
   contentFormat: messages.contentFormat,
   parts: messages.parts,
+  editedAt: messages.editedAt,
   interim: messages.interim,
   createdAt: messages.createdAt,
   senderName: users.name,
@@ -94,6 +96,7 @@ type PublicMessageRow = {
   contentFormat?: typeof messages.$inferSelect.contentFormat;
   parts: typeof messages.$inferSelect.parts;
   interim?: boolean;
+  editedAt: Date | null;
   createdAt: Date;
 };
 
@@ -651,9 +654,13 @@ function referencedIds(canonical: CanonicalMessageBody) {
  * user is a different command.
  */
 function sameMessageBody(
-  existing: Pick<typeof messages.$inferSelect, "content" | "contentFormat" | "parts">,
+  existing: Pick<typeof messages.$inferSelect, "content" | "contentFormat" | "parts" | "originalBodyHash">,
   body: MessageBody,
 ) {
+  if (existing.originalBodyHash !== null) {
+    const signature = body.format === "parts-v1" ? inputPartsSignature(body.parts) : body.content.trim();
+    return existing.originalBodyHash === sendBodyHash(body.format, signature);
+  }
   if (body.format === "parts-v1") {
     return storedPartsSignature(existing) === inputPartsSignature(body.parts);
   }
@@ -825,6 +832,7 @@ export function toChatMessage(
     senderId: row.senderId,
     senderName: row.senderName,
     senderType: row.senderType,
+    editedAt: row.editedAt?.toISOString() ?? null,
     content: row.content,
     ...(row.contentFormat === "parts-v1" ? { contentFormat: "parts-v1" as const } : {}),
     parts: row.parts ?? null,

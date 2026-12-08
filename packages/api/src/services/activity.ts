@@ -91,6 +91,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
       senderName: users.name,
       senderType: users.type,
       content: messages.content,
+      editedAt: messages.editedAt,
       createdAt: messages.createdAt,
       parentMessageId: messages.parentMessageId,
       alsoSentToConversation: messages.alsoSentToConversation,
@@ -98,6 +99,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
       rootSenderName: rootSenders.name,
       rootContent: rootMessages.content,
       rootCreatedAt: rootMessages.createdAt,
+      rootEditedAt: rootMessages.editedAt,
     })
     .from(messageUnreads)
     .innerJoin(messages, eq(messages.id, messageUnreads.messageId))
@@ -149,6 +151,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
           senderId: row.rootSenderId ?? row.senderId,
           senderName: row.rootSenderName ?? row.senderName,
           content: row.rootContent ?? "",
+          editedAt: row.rootEditedAt?.toISOString() ?? null,
           createdAt: (row.rootCreatedAt ?? row.createdAt).toISOString(),
         },
         unreadCount: 1,
@@ -160,6 +163,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
           senderName: row.senderName,
           senderType: row.senderType,
           content: row.content,
+          editedAt: row.editedAt?.toISOString() ?? null,
           createdAt: row.createdAt.toISOString(),
         },
       });
@@ -196,6 +200,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
         senderName: row.senderName,
         senderType: row.senderType,
         content: row.content,
+        editedAt: row.editedAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
       },
     });

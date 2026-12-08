@@ -161,6 +161,7 @@ async function loadMessageContext(messageId: string) {
     .select({
       id: messages.id,
       content: messages.content,
+      originalMentionIds: messages.originalMentionIds,
       contentFormat: messages.contentFormat,
       parts: messages.parts,
       interim: messages.interim,
@@ -283,6 +284,7 @@ async function invocationRequesterId(
 
 /** The part of a message that decides who it mentions. */
 type MentionSource = Pick<MessageContext, "content"> & {
+  originalMentionIds?: string[] | null;
   contentFormat?: string | null;
   parts?: unknown;
 };
@@ -315,7 +317,10 @@ function baseMessageKind(
   if (context.senderType === "bot" && requesterId === recipient.userId) {
     return "agent_reply";
   }
-  if (messageMentionsUser(context, recipient)) return "mention";
+  // An edit can beat the original send's delayed push. Changes to the text
+  // must not change who gets that mention notification.
+  const mentioned = context.originalMentionIds?.includes(recipient.userId) ?? messageMentionsUser(context, recipient);
+  if (mentioned) return "mention";
   // A reply in a thread you follow (you started it, replied or were mentioned).
   return context.parentMessageId && recipient.followsThread ? "thread_reply" : null;
 }

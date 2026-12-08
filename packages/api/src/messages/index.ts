@@ -11,6 +11,7 @@ import {
   setThreadFollowing,
 } from "../services/messages";
 import { publishWsEventToUsers } from "../realtime";
+import { editMessage } from "../services/message-edit";
 import { deleteMessage } from "../services/message-deletion";
 import { setMessageReaction } from "../services/message-reactions";
 import {
@@ -65,6 +66,9 @@ function serviceErrorResponse(error: unknown, set: { status?: number | string })
   throw error;
 }
 
+const editSchema = z.object(messageBodyFields).strict();
+const messagePathSchema = z.object({ conversationId: z.string().uuid(), messageId: z.string().uuid() });
+
 const reactionSchema = z.object({
   emoji: z.string().min(1).max(32),
   active: z.boolean(),
@@ -106,9 +110,30 @@ export const messageRoutes = new Elysia({ prefix: "/messages" })
     },
   )
 
+  .patch("/:conversationId/:messageId", async ({ params, body, user, set }) => {
+    if (!messagePathSchema.safeParse(params).success) {
+      set.status = 400;
+      return { error: "Invalid conversation or message ID" };
+    }
+    const parsed = editSchema.safeParse(body);
+    if (!parsed.success) {
+      set.status = 400;
+      return { error: parsed.error.issues[0]?.message ?? "Invalid message body" };
+    }
+    const resolved = messageBodyFromRequest(parsed.data);
+    if ("error" in resolved) {
+      set.status = 400;
+      return { error: resolved.error };
+    }
+    try {
+      return await editMessage(params.conversationId, params.messageId, user.id, resolved.body);
+    } catch (error) {
+      return serviceErrorResponse(error, set);
+    }
+  })
+
   .delete("/:conversationId/:messageId", async ({ params, user, set }) => {
-    if (!z.string().uuid().safeParse(params.conversationId).success ||
-        !z.string().uuid().safeParse(params.messageId).success) {
+    if (!messagePathSchema.safeParse(params).success) {
       set.status = 400;
       return { error: "Invalid conversation or message ID" };
     }

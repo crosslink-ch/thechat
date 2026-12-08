@@ -279,6 +279,8 @@ export interface ChatMessage {
   alsoSentToConversation?: true;
   /** Present on a root message that has replies. */
   thread?: MessageThreadSummary;
+  /** ISO time of the last author edit; null if never edited, absent on older servers. */
+  editedAt?: string | null;
   createdAt: string;
 }
 
@@ -353,6 +355,7 @@ export interface MessageSearchHit {
   senderType: "human" | "bot";
   /** Plain-text excerpt around the first match. */
   snippet: string;
+  editedAt?: string | null;
   createdAt: string;
 }
 
@@ -502,6 +505,7 @@ export interface ConversationDetail {
 }
 
 export interface ActivityLatestMessage {
+  editedAt?: string | null;
   id: string;
   threadId: string | null;
   threadTitle: string | null;
@@ -533,6 +537,7 @@ export interface ActivityThreadItem {
   workspaceName: string;
   rootMessageId: string;
   root: {
+    editedAt?: string | null;
     senderId: string;
     senderName: string;
     content: string;
@@ -1023,7 +1028,20 @@ export interface MessageDeletion {
   rootThread: MessageThreadSummary | null;
 }
 
+/** A body-only patch. Never upsert a message from this event. */
+export interface MessageEdit {
+  conversationId: string;
+  messageId: string;
+  threadId: string | null;
+  parentMessageId: string | null;
+  content: string;
+  contentFormat: MessageContentFormat;
+  parts: StoredChatPart[] | null;
+  editedAt: string;
+}
+
 export type WsServerEvent =
+  | ({ type: "message_edited" } & MessageEdit)
   | ({ type: "message_deleted" } & MessageDeletion)
   | { type: "auth_ok"; userId: string }
   | { type: "auth_error"; message: string; retryable?: boolean }
