@@ -22,7 +22,6 @@ import { storedReferenceIds } from "./message-parts";
  */
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Executor = typeof db | DbTransaction;
 
 const THREAD_SUMMARY_PARTICIPANTS = 5;
 
@@ -46,27 +45,20 @@ export interface ReplyRoot {
  * reply's thread, so threads never nest.
  */
 export async function resolveReplyRoot(
-  executor: Executor,
+  executor: DbTransaction,
   conversationId: string,
   parentMessageId: string,
 ): Promise<ReplyRoot> {
-  const select = (id: string) =>
-    executor
-      .select({
-        id: messages.id,
-        conversationId: messages.conversationId,
-        threadId: messages.threadId,
-        senderId: messages.senderId,
-        parentMessageId: messages.parentMessageId,
-      })
-      .from(messages)
-      .where(eq(messages.id, id))
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
-
-  let root = await select(parentMessageId);
-  if (root?.parentMessageId) root = await select(root.parentMessageId);
-  if (!root || root.conversationId !== conversationId) {
+  const targetRoot = executor.select({
+    id: sql<string>`coalesce(${messages.parentMessageId}, ${messages.id})`,
+  }).from(messages).where(and(eq(messages.id, parentMessageId), eq(messages.conversationId, conversationId)));
+  const [root] = await executor.select({
+    id: messages.id,
+    conversationId: messages.conversationId,
+    threadId: messages.threadId,
+    senderId: messages.senderId,
+  }).from(messages).where(and(eq(messages.id, targetRoot), eq(messages.conversationId, conversationId))).for("key share");
+  if (!root) {
     throw new ServiceError(
       "The message you are replying to does not belong to this conversation",
       400,
@@ -242,7 +234,7 @@ export async function threadSummariesForRows(
     })
     .from(messages)
     .innerJoin(users, eq(users.id, messages.senderId))
-    .where(inArray(messages.parentMessageId, roots.map((root) => root.id)))
+    .where(and(inArray(messages.parentMessageId, roots.map((root) => root.id)), eq(messages.interim, false)))
     .groupBy(messages.parentMessageId, users.id, users.name, users.type)
     .orderBy(desc(lastReplied));
 

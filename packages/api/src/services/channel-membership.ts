@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import type {
   ChannelMember,
   WorkspaceChannel,
@@ -19,7 +19,7 @@ import {
 } from "../db/schema";
 import { log } from "../logging";
 import { publishWsEventToUsers } from "../realtime";
-import { currentHermesDispatchTimeoutCutoff } from "./bot-runtime";
+import { botInvocationIsActive, currentHermesDispatchTimeoutCutoff } from "./bot-runtime";
 import { publishBotRequestUpdate } from "./bot-requests";
 import { ServiceError } from "./errors";
 
@@ -215,21 +215,7 @@ async function hasActiveBotRuns(tx: Tx, channelId: string) {
     .where(
       and(
         eq(botInvocations.conversationId, channelId),
-        or(
-          and(
-            eq(botInvocations.status, "queued"),
-            or(
-              ne(botInvocations.adapterKind, "hermes"),
-              gt(botInvocations.createdAt, hermesDispatchCutoff),
-            ),
-          ),
-          eq(botInvocations.status, "running"),
-          and(
-            eq(botInvocations.status, "claimed"),
-            sql`NULLIF(${botInvocations.responseJson}->'completion'->>'type', '') IS NULL`,
-            sql`COALESCE(${botInvocations.responseJson}->>'silent', 'false') <> 'true'`,
-          ),
-        ),
+        botInvocationIsActive(hermesDispatchCutoff),
       ),
     )
     .limit(1);

@@ -61,6 +61,7 @@ import {
   assertIdempotentCommandMatches,
   attachReadyAttachments,
   findIdempotentMessage,
+  rejectRetiredSendKey,
   recordReplyAwareUnreads,
 } from "./messages";
 import { requireConversationMutationAccess } from "./conversation-mutation-access";
@@ -557,6 +558,25 @@ function hermesDispatchTimeoutCutoff(timeoutMs: number) {
 
 export function currentHermesDispatchTimeoutCutoff() {
   return hermesDispatchTimeoutCutoff(hermesDispatchTimeoutMs());
+}
+
+/** Shared by channel, task and individual message deletion. */
+export function botInvocationIsActive(hermesDispatchCutoff = currentHermesDispatchTimeoutCutoff()) {
+  return or(
+    and(
+      eq(botInvocations.status, "queued"),
+      or(
+        ne(botInvocations.adapterKind, "hermes"),
+        gt(botInvocations.createdAt, hermesDispatchCutoff),
+      ),
+    ),
+    eq(botInvocations.status, "running"),
+    and(
+      eq(botInvocations.status, "claimed"),
+      sql`NULLIF(${botInvocations.responseJson}->'completion'->>'type', '') IS NULL`,
+      sql`COALESCE(${botInvocations.responseJson}->>'silent', 'false') <> 'true'`,
+    ),
+  );
 }
 
 function hermesDispatchTimedOut(createdAt: Date, timeoutMs: number) {
@@ -1697,6 +1717,8 @@ export async function publishHermesPlatformMessage(input: {
           });
           return { message: existing, duplicate: true };
         }
+
+        await rejectRetiredSendKey(tx, target.bot.userId, clientMessageId);
 
         // A progress update is not something to catch up on: the answer that
         // follows is. Only the answer marks the conversation (or thread) unread.

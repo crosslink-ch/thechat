@@ -292,6 +292,18 @@ export const messages = pgTable(
   ]
 );
 
+/** Retire a send key on hard deletion without retaining any message data. */
+export const deletedMessageKeys = pgTable(
+  "deleted_message_keys",
+  {
+    senderId: uuid("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    clientMessageId: varchar("client_message_id", { length: 255 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.senderId, t.clientMessageId] })],
+);
+
 export const messageReactions = pgTable(
   "message_reactions",
   {

@@ -1010,7 +1010,21 @@ export interface TraceContextCarrier {
   tracestate?: string;
 }
 
+/** One atomic deletion. A root and its (possibly broadcast) replies disappear together. */
+export interface MessageDeletion {
+  conversationId: string;
+  messageId: string;
+  deletedMessageIds: string[];
+  /** Hermes task, or null for General/ordinary conversations. */
+  threadId: string | null;
+  /** Surviving reply-thread root, if this was a reply. */
+  parentMessageId: string | null;
+  /** Current summary for that parent; null when it has no replies left. */
+  rootThread: MessageThreadSummary | null;
+}
+
 export type WsServerEvent =
+  | ({ type: "message_deleted" } & MessageDeletion)
   | { type: "auth_ok"; userId: string }
   | { type: "auth_error"; message: string; retryable?: boolean }
   | {

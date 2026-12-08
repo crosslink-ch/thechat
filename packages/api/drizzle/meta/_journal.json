@@ -190,6 +190,13 @@
       "when": 1795526225918,
       "tag": "0026_channel_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796760706554,
+      "tag": "0027_deleted_message_keys",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
   normalizeChannelTitle,
   resolveBotAppearance,
@@ -29,7 +29,7 @@ import {
 } from "../attachments/events";
 
 import { enqueueDomainEvent } from "../events/outbox";
-import { currentHermesDispatchTimeoutCutoff } from "./bot-runtime";
+import { botInvocationIsActive, currentHermesDispatchTimeoutCutoff } from "./bot-runtime";
 import {
   assertChannelDeletable,
   channelAudience,
@@ -926,28 +926,14 @@ export async function deleteConversationThread(
             eq(botInvocations.threadId, thread.id),
             inArray(botInvocations.triggerMessageId, threadMessageIds),
           ),
-          or(
-            and(
-              eq(botInvocations.status, "queued"),
-              or(
-                ne(botInvocations.adapterKind, "hermes"),
-                gt(botInvocations.createdAt, hermesDispatchCutoff),
-              ),
-            ),
-            eq(botInvocations.status, "running"),
-            and(
-              eq(botInvocations.status, "claimed"),
-              sql`NULLIF(${botInvocations.responseJson}->'completion'->>'type', '') IS NULL`,
-              sql`COALESCE(${botInvocations.responseJson}->>'silent', 'false') <> 'true'`,
-            ),
-          ),
+          botInvocationIsActive(hermesDispatchCutoff),
         ),
       )
       .limit(1);
 
     // Same rule as channel deletion: a bot-targeted message whose dispatch has
     // not been processed yet is still on its way to a bot.
-    const [pendingTargetedEvent] = await pendingChatJobs(tx, conversationId, thread.id);
+    const [pendingTargetedEvent] = await pendingChatJobs(tx, conversationId, { threadId: thread.id });
     if (activeInvocation || pendingTargetedEvent) {
       throw new ServiceError(
         "Wait for the bot to finish working on this task before deleting it",
