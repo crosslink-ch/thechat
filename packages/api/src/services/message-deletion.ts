@@ -3,7 +3,7 @@ import type { MessageDeletion } from "@thechat/shared";
 import { pendingChatJobs } from "../async/queue";
 import { queueMessageAttachmentDeletion } from "../attachments/message-deletion";
 import { db } from "../db";
-import { botInvocations, deletedMessageKeys, messages } from "../db/schema";
+import { botInvocations, deletedMessageKeys, messages, users } from "../db/schema";
 import { withSpan } from "../observability";
 import { botInvocationIsActive } from "./bot-runtime";
 import { requireConversationMutationAccess } from "./conversation-mutation-access";
@@ -35,10 +35,22 @@ export async function deleteMessage(conversationId: string, messageId: string, u
       const [root] = await tx.select(identity).from(messages)
         .where(eq(messages.id, parentMessageId ?? messageId)).for("update");
       if (!root) throw new ServiceError("Message not found", 404);
-      const doomed = parentMessageId
-        ? await tx.select(identity).from(messages).where(eq(messages.id, messageId)).for("update")
-        : [root, ...await tx.select(identity).from(messages).where(eq(messages.parentMessageId, messageId)).for("update")];
-      if (!doomed.length) throw new ServiceError("Message not found", 404);
+      let doomed: (typeof root)[];
+      if (parentMessageId) {
+        doomed = await tx.select(identity).from(messages).where(eq(messages.id, messageId)).for("update");
+        if (!doomed.length) throw new ServiceError("Message not found", 404);
+      } else {
+        const replies = await tx.select({ ...identity, senderType: users.type }).from(messages)
+          .innerJoin(users, eq(users.id, messages.senderId))
+          .where(eq(messages.parentMessageId, messageId)).for("update", { of: messages });
+        if (replies.some(reply => reply.senderId !== userId && reply.senderType !== "bot")) {
+          throw new ServiceError(
+            "Others have replied in this thread, so it cannot be deleted. You can edit it instead.",
+            409, "THREAD_HAS_OTHER_REPLIES",
+          );
+        }
+        doomed = [root, ...replies];
+      }
       const ids = doomed.map(row => row.id);
 
       // Check dispatch first: a job can finish by creating an invocation.

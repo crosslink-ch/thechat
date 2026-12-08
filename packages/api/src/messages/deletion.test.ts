@@ -254,26 +254,59 @@ describe("DELETE /messages/:conversationId/:messageId", () => {
     expect((await page()).root.thread).toBeUndefined();
   });
 
-  test("deleting a root hard-deletes every reply, including other authors' and broadcast replies", async () => {
+  test("a concurrent reply is either kept or refused, never acknowledged and lost", async () => {
     const { owner, author, channelId } = await fixture();
-    const root = await send(channelId, author.token, "Remove this thread");
-    const reply = await send(channelId, owner.token, "Reply only in the thread", { parentMessageId: root.id });
-    const broadcast = await send(channelId, author.token, "Reply also in channel", {
-      parentMessageId: reply.id, alsoSendToConversation: true,
-    });
-    const kept = await send(channelId, author.token, "Different thread");
-    const keptReply = await send(channelId, owner.token, "Keep this reply", { parentMessageId: kept.id });
-    const unreadRoots = async () => {
-      const snapshot = await ok("GET", "/activity", undefined, author.token);
-      return snapshot.threads.map((item: { rootMessageId: string }) => item.rootMessageId).sort();
-    };
-    expect(await unreadRoots()).toEqual([root.id, kept.id].sort());
-    expect((await remove(channelId, root.id, owner.token)).status).toBe(403);
-    await expectDeleted(channelId, root.id, author.token, [root.id, reply.id, broadcast.id]);
-    expect(await storedIds(channelId)).toEqual([kept.id, keptReply.id].sort());
-    expect((await req("GET", `/messages/${channelId}/threads/${root.id}`, undefined, owner.token)).status).toBe(404);
-    expect(await unreadRoots()).toEqual([kept.id]);
+    const root = await send(channelId, author.token, "Review this");
+    const [reply, deletion] = await Promise.all([
+      req("POST", `/messages/${channelId}`, { parentMessageId: root.id, content: "My review" }, owner.token),
+      remove(channelId, root.id, author.token),
+    ]);
+    if (reply.status === 200) {
+      expect(deletion.status).toBe(409);
+      expect(deletion.body.code).toBe("THREAD_HAS_OTHER_REPLIES");
+      expect(await storedIds(channelId)).toEqual([root.id, reply.body.id].sort());
+    } else {
+      expect(deletion.status).toBe(200);
+      expect(deletion.body.deletedMessageIds).toEqual([root.id]);
+      expect(reply.status).toBe(400);
+      expect(await storedIds(channelId)).toEqual([]);
+    }
   });
+
+  for (const broadcast of [false, true]) {
+    test(`a ${broadcast ? "broadcast" : "thread-only"} reply from another person protects the whole thread`, async () => {
+      const { owner, author, channelId } = await fixture();
+      const root = await send(channelId, author.token, "Review this");
+      const mine = await send(channelId, author.token, "My note", { parentMessageId: root.id });
+      const peer = await send(channelId, owner.token, "My review", {
+        parentMessageId: mine.id, alsoSendToConversation: broadcast,
+      });
+      await ok("POST", `/messages/${channelId}/${peer.id}/reactions`, { emoji: "👍", active: true }, author.token);
+      const snapshot = async () => ({
+        thread: await ok("GET", `/messages/${channelId}/threads/${root.id}`, undefined, author.token),
+        timeline: idsOf(await ok("GET", `/messages/${channelId}`, undefined, author.token)),
+        activity: await ok("GET", "/activity", undefined, author.token),
+        unreads: await db.select().from(messageUnreads).where(eq(messageUnreads.conversationId, channelId))
+          .orderBy(messageUnreads.userId, messageUnreads.messageId),
+      });
+      const before = await snapshot();
+      expect(before.thread.root.thread.replyCount).toBe(2);
+      expect(idsOf(before.thread.replies)).toEqual([mine.id, peer.id]);
+      expect(before.thread.replies[1].reactions).toMatchObject([{ emoji: "👍", count: 1 }]);
+      expect(before.timeline).toEqual(broadcast ? [root.id, peer.id] : [root.id]);
+      expect(before.activity.totalUnreadMessages).toBe(1);
+      expect(before.unreads).toContainEqual(expect.objectContaining({ userId: author.id, messageId: peer.id }));
+      expect(await remove(channelId, root.id, author.token)).toEqual({
+        status: 409,
+        body: { code: "THREAD_HAS_OTHER_REPLIES", error: "Others have replied in this thread, so it cannot be deleted. You can edit it instead." },
+      });
+      expect(await snapshot()).toEqual(before);
+
+      await expectDeleted(channelId, peer.id, owner.token);
+      await expectDeleted(channelId, root.id, author.token, [root.id, mine.id]);
+      expect(await storedIds(channelId)).toEqual([]);
+    });
+  }
 });
 
 test("both private-channel sessions receive the removal and the new summary", async () => {
@@ -306,6 +339,8 @@ test("both private-channel sessions receive the removal and the new summary", as
       expect((await authenticated).userId).toBe(user.id);
     }
     const frames = Promise.all(sockets.map(socket => next(socket, "message_deleted")));
+    // The refused root deletion must not be the next event on either socket.
+    expect((await remove(channel.id, root.id, owner.token)).body.code).toBe("THREAD_HAS_OTHER_REPLIES");
     await expectDeleted(channel.id, target.id, author.token);
     for (const frame of await frames) {
       expect(frame).toMatchObject({
@@ -398,7 +433,9 @@ describe("deletion in Hermes tasks", () => {
     const sibling = await send(dmId, botToken, "First reply", { parentMessageId: root.id });
     const trigger = await send(dmId, author.token, "Follow-up question", { parentMessageId: root.id });
     const thread = () => ok("GET", `/messages/${dmId}/threads/${root.id}`, undefined, author.token);
-    expect((await remove(dmId, root.id, author.token)).status).toBe(409);
+    expect(await remove(dmId, root.id, author.token)).toEqual({
+      status: 409, body: { error: "Wait for the bot to finish responding before deleting this message" },
+    });
     expect(idsOf((await thread()).replies)).toEqual([sibling.id, trigger.id]);
 
     await finishDispatch(trigger.id);
@@ -409,11 +446,10 @@ describe("deletion in Hermes tasks", () => {
     expect((await remove(dmId, trigger.id, author.token)).status).toBe(409);
     expect((await remove(dmId, root.id, author.token)).status).toBe(409);
     expect(idsOf((await thread()).replies)).toEqual([sibling.id, trigger.id]);
-    await expectDeleted(dmId, sibling.id, botToken);
-
     await db.update(botInvocations).set({ status: "completed", completedAt: new Date() })
       .where(eq(botInvocations.id, run.id));
-    await expectDeleted(dmId, root.id, author.token, [root.id, trigger.id]);
+    // Once idle, the author's own reply and the bot's reply can go with the root.
+    await expectDeleted(dmId, root.id, author.token, [root.id, sibling.id, trigger.id]);
     expect(await storedIds(dmId)).toEqual([]);
   });
 });

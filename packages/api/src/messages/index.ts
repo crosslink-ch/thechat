@@ -60,7 +60,7 @@ const followSchema = z.object({ following: z.boolean() }).strict();
 function serviceErrorResponse(error: unknown, set: { status?: number | string }) {
   if (error instanceof ServiceError) {
     set.status = error.status;
-    return { error: error.message };
+    return { error: error.message, ...(error.code ? { code: error.code } : {}) };
   }
   throw error;
 }
