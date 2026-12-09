@@ -40,6 +40,8 @@ import {
 import type { MessageInput } from "../lib/composer-parts";
 import { useAuthStore } from "../stores/auth";
 import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
+import { QuoteComposerProvider } from "./MessageQuote";
+import { SelectionQuoteButton } from "./SelectionQuoteButton";
 
 const DEFER_FORMATTING_MESSAGE_THRESHOLD = 40;
 const DEFER_FORMATTING_BATCH_SIZE = 4;
@@ -409,9 +411,14 @@ export function HermesDmChatView({
   const shouldDeferFormatting = (messageId: string) =>
     deferMessageFormatting && !eagerlyFormattedMessageIds?.has(messageId);
 
+  const composerDraftKey =
+    draftKey ?? `dm:${conversationId ?? scrollScopeKey}:composer:${String(composerKey ?? "stable")}`;
+
   return (
-    <>
+    // Quotes from this list go into this composer.
+    <QuoteComposerProvider draftKey={composerDraftKey}>
       <div className="relative flex min-h-0 flex-1 flex-col">
+        <SelectionQuoteButton scrollContainerRef={scrollContainerRef} messages={messages} />
         <div
           ref={scrollContainerRef}
           data-testid="hermes-dm-chat-scroll"
@@ -530,12 +537,7 @@ export function HermesDmChatView({
       <InputBar
         key={composerKey}
         convId={undefined}
-        draftKey={
-          draftKey ??
-          `dm:${conversationId ?? scrollScopeKey}:composer:${String(
-            composerKey ?? "stable",
-          )}`
-        }
+        draftKey={composerDraftKey}
         onSend={(content, _images, attachmentIds) =>
           handleSend(content, attachmentIds)
         }
@@ -549,7 +551,7 @@ export function HermesDmChatView({
           conversationId && isAuthenticated(token) ? { conversationId, token: token ?? null } : undefined
         }
       />
-    </>
+    </QuoteComposerProvider>
   );
 }
 

@@ -7,6 +7,8 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import type { MessageQuote, MessageQuoteDraft } from "@thechat/shared";
+import { optimisticQuote, quoteRequest, type ComposerQuote } from "./message-quote";
 import {
   inputPartsSignature,
   normalizeInputParts,
@@ -62,6 +64,8 @@ export interface ComposerDocument {
    * that was picked even before the member list loads.
    */
   labels: Record<string, string>;
+  /** The message this send quotes (from the composer's quote card). */
+  quote?: ComposerQuote;
 }
 
 /** What a send accepts: composer output, or plain legacy text. */
@@ -1170,9 +1174,20 @@ export function sameComposerDocument(left: ComposerDocument, right: ComposerDocu
  * and the same reference IDs. Used for retries, not for comparing edits.
  */
 export function messageInputSignature(input: MessageInput) {
-  return typeof input === "string"
-    ? JSON.stringify(["legacy", input])
-    : JSON.stringify(["parts-v1", inputPartsSignature(input.parts)]);
+  if (typeof input === "string") return JSON.stringify(["legacy", input]);
+  const quote = input.quote ? quoteRequest(input.quote) : null;
+  return JSON.stringify(["parts-v1", inputPartsSignature(input.parts), quote?.messageId ?? null, quote?.text ?? null]);
+}
+
+/** The document with a quote attached (a plain string becomes a document). */
+export function withComposerQuote(input: MessageInput, quote: ComposerQuote | undefined): MessageInput {
+  if (!quote) return input;
+  return { ...(typeof input === "string" ? composerFromText(input) : input), quote };
+}
+
+/** The quote a send carries, if any. */
+export function messageInputQuote(input: MessageInput): ComposerQuote | undefined {
+  return typeof input === "string" ? undefined : input.quote;
 }
 
 /**
@@ -1181,20 +1196,25 @@ export function messageInputSignature(input: MessageInput) {
  * Plain strings (programmatic sends) stay legacy content.
  */
 export function messageRequestBody(input: MessageInput):
-  | { content: string }
-  | { contentFormat: "parts-v1"; parts: InputChatPart[] } {
-  return typeof input === "string"
-    ? { content: input }
-    : { contentFormat: "parts-v1", parts: input.parts };
+  | { content: string; quote?: MessageQuoteDraft }
+  | { contentFormat: "parts-v1"; parts: InputChatPart[]; quote?: MessageQuoteDraft } {
+  if (typeof input === "string") return { content: input };
+  // Files sent without text, with a quote: the same empty text as without one.
+  if (input.parts.length === 0 && input.quote) return { content: input.text, quote: quoteRequest(input.quote) };
+  return {
+    contentFormat: "parts-v1",
+    parts: input.parts,
+    ...(input.quote ? { quote: quoteRequest(input.quote) } : {}),
+  };
 }
 
 /**
  * Stored-shape parts for an optimistic message, so a pending message shows
- * the same pills as the server's copy will.
+ * the same pills (and quote card) as the server's copy will.
  */
 export function optimisticParts(
   input: MessageInput,
-): { contentFormat?: "parts-v1"; parts: StoredChatPart[] | null } {
+): { contentFormat?: "parts-v1"; parts: StoredChatPart[] | null; quote?: MessageQuote | null } {
   if (typeof input === "string") return { parts: null };
   return {
     contentFormat: "parts-v1",
@@ -1203,5 +1223,6 @@ export function optimisticParts(
         ? part
         : { ...part, label: input.labels[part.refId] ?? "unknown" },
     ),
+    ...(input.quote ? { quote: optimisticQuote(input.quote) } : {}),
   };
 }

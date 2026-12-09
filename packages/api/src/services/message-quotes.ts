@@ -50,10 +50,14 @@ function liveQuoteRows(ids: string[]) {
 type LiveQuote = Awaited<ReturnType<typeof liveQuoteRows>>[number];
 function publicQuote(row: LiveQuote): MessageQuote {
   const edited = row.currentEdit?.getTime() !== row.capturedEdit?.getTime();
+  const text = row.selection === null ? row.content : edited ? null : row.selection;
+  // Readers see who is quoted, as bots do: a selection is attributed only when
+  // its source shows those words, so a quote cannot put words in a mouth.
+  const attributed = row.selection === null || text === null || matchesDisplayedText(text, row.content);
   return {
     messageId: row.sourceId, kind: row.selection === null ? "whole" : "selection",
     status: edited ? "edited" : "available", sourceEditedAt: row.currentEdit?.toISOString() ?? null,
-    text: row.selection === null ? row.content : edited ? null : row.selection,
+    text, senderId: attributed ? row.senderId : null, senderName: attributed ? row.senderName : null,
   };
 }
 
@@ -64,7 +68,7 @@ export async function quotesForMessages(rows: QuoteOwner[]): Promise<Map<string,
     if (!row.quoteSourceId) continue;
     quotes.set(row.id, {
       messageId: row.quoteSourceId, kind: row.quoteSelectionHash === null ? "whole" : "selection",
-      status: "deleted", text: null, sourceEditedAt: null,
+      status: "deleted", text: null, sourceEditedAt: null, senderId: null, senderName: null,
     });
   }
   if (quotes.size) {
@@ -94,11 +98,9 @@ function matchesDisplayedText(selection: string, markdown: string) {
 export async function botMessageQuote(messageId: string): Promise<BotMessageQuote | null> {
   const [row] = await liveQuoteRows([messageId]);
   if (!row) return null;
-  const { text } = publicQuote(row);
+  const { text, senderId, senderName } = publicQuote(row);
   if (text === null) return null;
   // Attribute selections only when the displayed words can be verified. Link
   // destinations, Markdown definitions and hidden HTML are not visible words.
-  const attributed = row.selection === null || matchesDisplayedText(text, row.content);
-  return { messageId: row.sourceId, text, senderId: attributed ? row.senderId : null,
-    senderName: attributed ? row.senderName : null };
+  return { messageId: row.sourceId, text, senderId: senderId ?? null, senderName: senderName ?? null };
 }

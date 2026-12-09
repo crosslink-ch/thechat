@@ -50,7 +50,7 @@ import {
   canonicalHermesSlashCommand,
   parseHermesSlashCommand,
 } from "../lib/hermes-slash-commands";
-import { messageText, type MessageInput } from "../lib/composer-parts";
+import { messageInputQuote, messageText, type MessageInput } from "../lib/composer-parts";
 import { mentionCandidate } from "../components/mention-ranking";
 
 const LOCAL_TASK_DRAFT_SCOPE = "__local_task_draft__";
@@ -706,7 +706,9 @@ export function DmRoute() {
     const canonical = slash
       ? canonicalHermesSlashCommand(slash.command, slashCommands) ?? slash.command
       : null;
-    if (canonical === "/branch" && attachmentIds.length === 0) {
+    // Like files, a quote makes /branch an ordinary message: the command
+    // would silently drop the quoted context.
+    if (canonical === "/branch" && attachmentIds.length === 0 && !messageInputQuote(content)) {
       return handleBranchCommand(slash!.args);
     }
     if (draftTaskActive) {

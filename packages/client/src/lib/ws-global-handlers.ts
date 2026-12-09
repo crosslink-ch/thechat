@@ -45,6 +45,9 @@ import { showToast } from "../components/Toast";
 import { deletionMessageIds, isDeletedMessage, rememberDeletedMessages } from "./deleted-messages";
 import { forgetMessageEdits, isNewerEdit, rememberMessageEdit, withEditInList, withMessageEdit } from "./message-edits";
 import { api } from "./api";
+import { composerQuoteStale } from "./message-quote";
+import { quoteSourcesChanged } from "../stores/quote-sources";
+import { useComposerDraftsStore } from "../stores/composer-drafts";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type {
   FollowedThreadsPage,
@@ -90,6 +93,18 @@ async function refreshWorkspaceDetails(
   } catch {
     // Keep optimistic state if refresh fails.
   }
+}
+
+/** Take quotes whose source went away or changed out of every composer. */
+function dropStaleComposerQuotes() {
+  const reasons = new Set<string>();
+  useComposerDraftsStore.getState().dropQuoteDrafts((quote) => {
+    const stale = composerQuoteStale(quote);
+    if (stale) reasons.add(stale);
+    return stale !== null;
+  });
+  if (reasons.has("deleted")) showToast("The quoted message was deleted, so the quote was removed");
+  else if (reasons.has("edited")) showToast("The quoted message was edited, so the quote was removed");
 }
 
 function currentWindowRoutePath() {
@@ -152,6 +167,10 @@ export function registerGlobalWsHandlers(
     const ids = deletionMessageIds(deletion);
     rememberDeletedMessages(ids);
     forgetMessageEdits(ids);
+    // Quote cards of these messages say so; a quote of one waiting in a
+    // composer is taken out (the server would refuse it).
+    quoteSourcesChanged();
+    dropStaleComposerQuotes();
     const { conversationId, parentMessageId } = deletion;
 
     // A thread whose first message went closes for everyone who has it open.
@@ -227,6 +246,10 @@ export function registerGlobalWsHandlers(
   // No unread state, Activity count or notification changes.
   const onMessageEdited = (edit: WsEvents["ws:message_edited"]) => {
     if (!rememberMessageEdit(edit)) return;
+    // Quote cards follow the new text; a selected quote of the old words
+    // waiting in a composer is taken out rather than sent as if current.
+    quoteSourcesChanged();
+    dropStaleComposerQuotes();
     patchEditedTimelineMessages(messageQueryClient, edit);
     patchEditedThreadMessages(messageQueryClient, edit);
     // Message links and the Threads view.

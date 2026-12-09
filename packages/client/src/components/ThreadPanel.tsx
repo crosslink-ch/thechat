@@ -3,6 +3,8 @@ import { Bell, BellOff, Hash, X } from "lucide-react";
 import { Markdown } from "./Markdown";
 import { InputBar, type InputSendResult } from "./InputBar";
 import { MessageSendError } from "./MessageSendError";
+import { QuoteComposerProvider } from "./MessageQuote";
+import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { SharedChatMessage, shouldMergeChatMessage } from "./SharedChatMessage";
 import type { MentionUser } from "./MentionList";
 import { buttonClass, iconButtonClass } from "./ui";
@@ -189,6 +191,8 @@ export function ThreadPanel({
   const draftKey = composerDraftKey.replyThread(user?.id, conversationId, rootMessageId);
 
   return (
+    // Quotes from the panel go into the thread's composer.
+    <QuoteComposerProvider draftKey={thread.root && !readOnly ? draftKey : null}>
     <aside
       ref={panelRef}
       data-testid="thread-panel"
@@ -260,6 +264,7 @@ export function ThreadPanel({
         </button>
       </header>
 
+      <SelectionQuoteButton scrollContainerRef={scrollRef} messages={threadMessagesRef.current} />
       <div ref={scrollRef} data-testid="thread-panel-scroll" className="min-h-0 flex-1 overflow-y-auto pb-3">
         {thread.loading && (
           <div className="px-5 py-8 text-center text-[0.929rem] text-text-dimmed">Loading thread...</div>
@@ -371,5 +376,6 @@ export function ThreadPanel({
         </div>
       )}
     </aside>
+    </QuoteComposerProvider>
   );
 }

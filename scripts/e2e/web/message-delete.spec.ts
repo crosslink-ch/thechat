@@ -101,7 +101,7 @@ test('desktop: authors delete their own messages for everyone from More, live an
     // Nobody deletes someone else's message: no Delete in Bob's menu on
     // Alice's message, and the API refuses both ways.
     let menu = await openMoreMenu(bob, timelineRow(bob, target.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Quote message']);
     await closeMenu(bob);
     menu = await openMoreMenu(page, timelineRow(page, bobNote.id));
     await expect(menu.getByRole('menuitem', { name: 'Delete message' })).toHaveCount(0);
@@ -111,7 +111,7 @@ test('desktop: authors delete their own messages for everyone from More, live an
 
     // Alice: More on her own message ends with Delete message, in red after a separator.
     menu = await openMoreMenu(page, timelineRow(page, target.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Delete message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Quote message', 'Delete message']);
     await expect(menu.getByRole('separator')).toHaveCount(1);
     const danger = await menu.getByRole('menuitem', { name: 'Delete message' }).evaluate(el => getComputedStyle(el).color);
     const plain = await menu.getByRole('menuitem', { name: 'Copy link to message' }).evaluate(el => getComputedStyle(el).color);
@@ -306,14 +306,14 @@ test('phone: hold your own message for Delete; it goes for the other person too;
     // Bob's sheet on Alice's message has no Delete.
     await holdMessage(bob, timelineRow(bob, target.id), project);
     await expect(sheet(bob)).toBeVisible();
-    expect(await actions(bob)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message']);
+    expect(await actions(bob)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Quote message', 'Select text']);
     await bob.keyboard.press('Escape');
     await expect(sheet(bob)).toHaveCount(0);
 
     // Alice's own message: Delete message last, in red.
     await holdMessage(page, timelineRow(page, target.id), project);
     await expect(sheet(page)).toBeVisible();
-    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Edit message', 'Delete message']);
+    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Edit message', 'Quote message', 'Select text', 'Delete message']);
     const color = (name: string) => sheet(page).getByRole('button', { name, exact: true }).evaluate(el => getComputedStyle(el).color);
     expect(await color('Delete message')).not.toBe(await color('Copy text'));
     if (shots) await evidence(page, 'delete-phone-01-hold-sheet');

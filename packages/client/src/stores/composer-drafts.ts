@@ -2,6 +2,7 @@ import { onSessionReset } from "../lib/session-boundary";
 import { create } from "zustand";
 import type { ImageAttachment } from "../lib/image-types";
 import type { SharedAttachmentDraft } from "../lib/shared-attachments";
+import type { ComposerQuote } from "../lib/message-quote";
 import {
   composerFromText,
   sameComposerDocument,
@@ -22,6 +23,10 @@ interface ComposerDraftsStore {
   imageDrafts: Record<string, ImageAttachment[]>;
   attachmentDrafts: Record<string, SharedAttachmentDraft[]>;
   sendingAttachments: Record<string, boolean>;
+  /** The message the next send quotes, per composer. */
+  quoteDrafts: Record<string, ComposerQuote>;
+  /** Bumped per composer when a quote is put in, so that composer takes the focus. */
+  quoteFocus: Record<string, number>;
   /** Text (no mentions) or a composer document. */
   setDraft: (key: string, value: MessageInput) => void;
   restoreDraft: (key: string, expectedRevision: number, value: MessageInput) => boolean;
@@ -29,6 +34,15 @@ interface ComposerDraftsStore {
   setAttachmentDrafts: (key: string, drafts: SharedAttachmentDraft[]) => void;
   setSendingAttachments: (key: string, sending: boolean) => void;
   moveDraft: (fromKey: string, toKey: string) => void;
+  /** Put a quote into a composer (replacing its quote) and focus that composer. */
+  quoteInto: (key: string, quote: ComposerQuote) => void;
+  removeQuoteDraft: (key: string) => void;
+  /** Clear the quote only if it is still `expected`, so a newer pick survives. */
+  clearQuoteDraft: (key: string, expected: ComposerQuote) => void;
+  /** Put a quote back after a rejected send unless another one was picked. */
+  restoreQuoteDraft: (key: string, quote: ComposerQuote) => void;
+  /** Drop the quotes `stale` rejects (their source was deleted or changed). */
+  dropQuoteDrafts: (stale: (quote: ComposerQuote) => boolean) => number;
 }
 
 const accountScope = (userId: string | undefined) =>
@@ -101,6 +115,54 @@ export const useComposerDraftsStore = create<ComposerDraftsStore>()((set) => ({
   imageDrafts: {},
   attachmentDrafts: {},
   sendingAttachments: {},
+  quoteDrafts: {},
+  quoteFocus: {},
+
+  quoteInto: (key, quote) => {
+    set((state) => ({
+      quoteDrafts: { ...state.quoteDrafts, [key]: quote },
+      quoteFocus: { ...state.quoteFocus, [key]: (state.quoteFocus[key] ?? 0) + 1 },
+    }));
+  },
+
+  removeQuoteDraft: (key) => {
+    set((state) => {
+      if (!state.quoteDrafts[key]) return state;
+      const quoteDrafts = { ...state.quoteDrafts };
+      delete quoteDrafts[key];
+      return { quoteDrafts };
+    });
+  },
+
+  clearQuoteDraft: (key, expected) => {
+    set((state) => {
+      if (state.quoteDrafts[key] !== expected) return state;
+      const quoteDrafts = { ...state.quoteDrafts };
+      delete quoteDrafts[key];
+      return { quoteDrafts };
+    });
+  },
+
+  restoreQuoteDraft: (key, quote) => {
+    set((state) => {
+      if (state.quoteDrafts[key] !== undefined) return state;
+      return { quoteDrafts: { ...state.quoteDrafts, [key]: quote } };
+    });
+  },
+
+  dropQuoteDrafts: (stale) => {
+    let dropped = 0;
+    set((state) => {
+      const quoteDrafts = { ...state.quoteDrafts };
+      for (const [key, quote] of Object.entries(state.quoteDrafts)) {
+        if (!stale(quote)) continue;
+        delete quoteDrafts[key];
+        dropped += 1;
+      }
+      return dropped ? { quoteDrafts } : state;
+    });
+    return dropped;
+  },
 
   setDraft: (key, value) => {
     const draft = asDraft(value);
@@ -159,11 +221,13 @@ export const useComposerDraftsStore = create<ComposerDraftsStore>()((set) => ({
       const images = state.imageDrafts[fromKey];
       const attachments = state.attachmentDrafts[fromKey];
       const sending = state.sendingAttachments[fromKey];
+      const quote = state.quoteDrafts[fromKey];
       if (
         text === undefined &&
         images === undefined &&
         attachments === undefined &&
-        sending === undefined
+        sending === undefined &&
+        quote === undefined
       ) {
         return state;
       }
@@ -172,6 +236,9 @@ export const useComposerDraftsStore = create<ComposerDraftsStore>()((set) => ({
       const imageDrafts = { ...state.imageDrafts };
       const attachmentDrafts = { ...state.attachmentDrafts };
       const sendingAttachments = { ...state.sendingAttachments };
+      const quoteDrafts = { ...state.quoteDrafts };
+      delete quoteDrafts[fromKey];
+      if (quoteDrafts[toKey] === undefined && quote !== undefined) quoteDrafts[toKey] = quote;
       delete drafts[fromKey];
       delete imageDrafts[fromKey];
       delete attachmentDrafts[fromKey];
@@ -192,6 +259,7 @@ export const useComposerDraftsStore = create<ComposerDraftsStore>()((set) => ({
         imageDrafts,
         attachmentDrafts,
         sendingAttachments,
+        quoteDrafts,
         revisions: {
           ...state.revisions,
           [fromKey]: (state.revisions[fromKey] ?? 0) + 1,

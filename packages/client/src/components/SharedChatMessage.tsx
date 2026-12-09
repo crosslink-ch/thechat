@@ -6,6 +6,7 @@ import { useMessageReactions } from "../hooks/useMessageReactions";
 import { useProfilePicture } from "../hooks/useProfilePicture";
 import { useBotAppearance } from "../lib/bot-appearance";
 import { availableMessageActions } from "../lib/message-actions";
+import { QUOTE_SOURCE_ATTRIBUTE, quoteWholeMessage } from "../lib/message-quote";
 import { useAuthStore } from "../stores/auth";
 import {
   startEditingRow,
@@ -18,6 +19,7 @@ import { Avatar } from "./Avatar";
 import { requestMessageDeletion } from "./DeleteMessageDialog";
 import type { MentionUser } from "./MentionList";
 import { MessageEditor } from "./MessageEditor";
+import { MessageQuoteCard, useQuoteComposer } from "./MessageQuote";
 import { MessageActionSheet, type MessageSheetView } from "./MessageActionSheet";
 import { MessageActionsToolbar, MESSAGE_TOOLBAR_QUERY } from "./MessageActionsToolbar";
 import { dismissMessageGestureHint } from "./MessageGestureHint";
@@ -168,6 +170,17 @@ export function SharedChatMessage({
     if (editRequested) startEditingRow(rowKey);
   }, [editRequested, rowKey]);
   useEffect(() => () => stopEditingRow(rowKey), [rowKey]);
+  // The composer of the view this row is in (the thread panel's for a row
+  // in the panel); none where nothing can be sent.
+  const quoteInto = useQuoteComposer();
+  // Touch: holding a message opens its actions, so its text is selectable
+  // only after "Select text" (to quote or copy a part of it).
+  const [selectingText, setSelectingText] = useState(false);
+  // Mouse and trackpad: one floating toolbar on the hovered or keyboard
+  // focused message. Touch: no buttons; holding the message opens its
+  // actions in a sheet, and swiping it to the right opens its thread.
+  // While the message is edited, it has no toolbar and no gestures.
+  const hoverDevice = useMediaQuery(MESSAGE_TOOLBAR_QUERY);
   const actionTarget = {
     messageId: message.id,
     saved,
@@ -180,16 +193,14 @@ export function SharedChatMessage({
         }
       : undefined,
     requestDelete: changeable ? () => requestMessageDeletion(message) : undefined,
+    requestQuote: quoteInto && saved ? () => quoteInto(quoteWholeMessage(message)) : undefined,
+    requestSelectText: !hoverDevice && quoteInto && saved && !editing ? () => setSelectingText(true) : undefined,
   };
   const actions = availableMessageActions(actionTarget);
   const hasActions = reactions.canReact || actions.length > 0;
-  // Mouse and trackpad: one floating toolbar on the hovered or keyboard
-  // focused message. Touch: no buttons; holding the message opens its
-  // actions in a sheet, and swiping it to the right opens its thread.
-  // While the message is edited, it has no toolbar and no gestures.
-  const hoverDevice = useMediaQuery(MESSAGE_TOOLBAR_QUERY);
   const hoverToolbar = hoverDevice && hasActions && !editing;
   const touchActions = !hoverDevice && hasActions;
+
   const toolbarActive = useMessageToolbarStore(
     (state) => hoverToolbar && state.activeId === rowKey,
   );
@@ -244,10 +255,35 @@ export function SharedChatMessage({
     setSheet((current) => ({ ...current, open: false }));
     if (hoverToolbar) onMenuOpenChange(false);
   };
+  // Select text: the whole text starts selected, with the platform's handles
+  // to change it; the mode ends when the selection leaves this message.
+  useEffect(() => {
+    if (!selectingText) return;
+    const source = rowRef.current?.querySelector(`[${QUOTE_SOURCE_ATTRIBUTE}]`);
+    const selection = window.getSelection();
+    if (!source || !selection) {
+      setSelectingText(false);
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const onSelectionChange = () => {
+      const current = window.getSelection();
+      if (!current || current.isCollapsed || !source.contains(current.anchorNode)) setSelectingText(false);
+    };
+    // After this selection's own change event.
+    const frame = requestAnimationFrame(() => document.addEventListener("selectionchange", onSelectionChange));
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [selectingText]);
   const gestures = useMessageGestures({
     rowRef,
-    touch: touchActions && !editing,
-    onHold: hasActions && !editing
+    touch: touchActions && !editing && !selectingText,
+    onHold: hasActions && !editing && !selectingText
       ? () => {
           dismissMessageGestureHint();
           openSheet("actions", false);
@@ -278,6 +314,7 @@ export function SharedChatMessage({
       data-message-touch={touchActions ? "true" : undefined}
       data-sheet-open={sheet.open ? "true" : undefined}
       data-message-editing={editing ? "true" : undefined}
+      data-text-select={selectingText ? "true" : undefined}
       className={`group/message group relative flex gap-2.5 px-5 transition-colors duration-100 ${
         highlighted || sheet.open
           ? "bg-accent/[0.12] shadow-[inset_3px_0_0_var(--color-accent)]"
@@ -355,11 +392,13 @@ export function SharedChatMessage({
             )}
           </div>
         )}
+        {message.quote && <MessageQuoteCard quote={message.quote} />}
         {editing ? (
           <MessageEditor message={message} mentions={mentions} onClose={() => stopEditingRow(rowKey)} />
         ) : (
           <>
-            {children}
+            {/* Words selected here can be quoted (not in a pending send). */}
+            <div {...(saved && quoteInto ? { [QUOTE_SOURCE_ATTRIBUTE]: message.id } : {})}>{children}</div>
             {/* A grouped row has no header: the label follows the text. */}
             {merged && message.editedAt && (
               <div className="-mt-0.5 leading-4">

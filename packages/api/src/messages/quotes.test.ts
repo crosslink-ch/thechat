@@ -45,7 +45,7 @@ async function register(name: string) {
 }
 
 async function fixture() {
-  const alice = await register("Alice"), bob = await register("Bob");
+  const alice = { ...await register("Alice"), name: "Alice" }, bob = { ...await register("Bob"), name: "Bob" };
   const { id: workspaceId } = await request("POST", "/workspaces/create", alice.token, { name: "Quotes" });
   workspaceIds.push(workspaceId);
   const invite = await request("POST", "/invites/create", alice.token, { workspaceId, email: bob.email });
@@ -55,9 +55,11 @@ async function fixture() {
   return { alice, bob, workspaceId, channelId };
 }
 
-function available(messageId: string, kind: "selection" | "whole", text: string) {
-  return { messageId, kind, text, status: "available", sourceEditedAt: null };
+type Author = { id: string; name: string };
+function available(messageId: string, kind: "selection" | "whole", text: string, author: Author) {
+  return { messageId, kind, text, status: "available", sourceEditedAt: null, senderId: author.id, senderName: author.name };
 }
+const deletedSource = { status: "deleted", text: null, sourceEditedAt: null, senderId: null, senderName: null };
 
 test("whole quotes follow source edits; selections are withheld; deleting the source keeps neither text", async () => {
   const { alice, bob, channelId } = await fixture();
@@ -89,8 +91,8 @@ test("whole quotes follow source edits; selections are withheld; deleting the so
     expect(await request("POST", path, bob.token, wholeSend)).toMatchObject(expected[0]);
     expect(await request("POST", path, bob.token, selectionSend)).toMatchObject(expected[1]);
   }
-  const initialWhole = available(source.id, "whole", source.content);
-  const initialSelection = available(source.id, "selection", "at noon");
+  const initialWhole = available(source.id, "whole", source.content, alice);
+  const initialSelection = available(source.id, "selection", "at noon", alice);
   expect(whole.quote).toEqual(initialWhole);
   expect(selection.quote).toEqual(initialSelection);
   await checkQuotes(initialWhole, initialSelection);
@@ -103,8 +105,8 @@ test("whole quotes follow source edits; selections are withheld; deleting the so
   );
   await request("DELETE", `${path}/${source.id}`, alice.token);
   await checkQuotes(
-    { ...initialWhole, status: "deleted", text: null },
-    { ...initialSelection, status: "deleted", text: null },
+    { ...initialWhole, ...deletedSource },
+    { ...initialSelection, ...deletedSource },
   );
   // A replay succeeds, but a new quote cannot refer to the now-missing source.
   await request("POST", path, bob.token, { ...wholeSend, clientMessageId: crypto.randomUUID() }, 400);
@@ -153,8 +155,8 @@ test("thread pages and reply search context carry quotes on both the root and a 
   const suggestion = await request("POST", path, alice.token, { content: "Thursday or Friday", parentMessageId: root.id });
   const reply = await request("POST", path, bob.token, { content: "Works for me", parentMessageId: root.id,
     quote: { messageId: suggestion.id, text: "Thursday" } });
-  const expectedRoot = { id: root.id, quote: available(topic.id, "whole", topic.content) };
-  const expectedReply = { id: reply.id, parentMessageId: root.id, quote: available(suggestion.id, "selection", "Thursday") };
+  const expectedRoot = { id: root.id, quote: available(topic.id, "whole", topic.content, alice) };
+  const expectedReply = { id: reply.id, parentMessageId: root.id, quote: available(suggestion.id, "selection", "Thursday", alice) };
   const thread = await request("GET", `${path}/threads/${root.id}`, alice.token);
   expect(thread.root).toMatchObject(expectedRoot);
   expect(thread.replies).toMatchObject([{ id: suggestion.id, quote: null }, expectedReply]);
@@ -176,7 +178,7 @@ test("a whole quote in a Hermes task uses the readable body of a structured mess
     ],
   });
   const reply = await request("POST", path, alice.token, { threadId: task.id, content: "Reviewed", quote: { messageId: source.id } });
-  const expected = available(source.id, "whole", "@Alice, please review.");
+  const expected = available(source.id, "whole", "@Alice, please review.", { id: bot.userId, name: "Task bot" });
   expect(reply.quote).toEqual(expected);
   const page = await request("GET", `${path}/task-page?threadId=${task.id}`, alice.token);
   expect(page.messages).toMatchObject([{ id: source.id }, { id: reply.id, threadId: task.id, quote: expected }]);
@@ -209,15 +211,19 @@ test("copied selections are normalized; empty, malformed and oversized quotes do
   const source = await request("POST", path, alice.token, { content: `Read this:\nFirst line\n\nSecond line\n${limit}x` });
   const select = (text: string) => ({ content: "Comment", quote: { messageId: source.id, text } });
   const normalized = await request("POST", path, alice.token, select(" First line \r\n\r\n\r\nSecond\u0007 line\t\r\n"));
-  expect(normalized.quote).toEqual(available(source.id, "selection", "First line\n\nSecond line"));
+  expect(normalized.quote).toEqual(available(source.id, "selection", "First line\n\nSecond line", alice));
   const maximum = await request("POST", path, alice.token, select(limit));
-  expect(maximum.quote).toEqual(available(source.id, "selection", limit));
+  expect(maximum.quote).toEqual(available(source.id, "selection", limit, alice));
+  // Words the source does not show are kept as typed but name nobody.
+  const unattributed = await request("POST", path, alice.token, select("I never wrote this"));
+  expect(unattributed.quote).toEqual({ ...available(source.id, "selection", "I never wrote this", alice),
+    senderId: null, senderName: null });
   for (const invalid of [select(""), select(" \u0000\r\n "), select(`${limit}x`),
     { ...select("First"), content: " \t " }, { content: "Comment", quote: { messageId: "not-a-uuid" } }]) {
     await request("POST", path, alice.token, invalid, 400);
   }
   expect((await request("GET", path, alice.token)).map((row: { id: string }) => row.id))
-    .toEqual([source.id, normalized.id, maximum.id]);
+    .toEqual([source.id, normalized.id, maximum.id, unattributed.id]);
 });
 
 function nextFrame<T extends WsServerEvent["type"]>(socket: WebSocket, type: T, clientMessageId?: string) {
@@ -260,7 +266,7 @@ test("a WebSocket send delivers the DM quote to the other participant as a new_m
       content: "Tuesday then?", quote: { messageId: source.id, text: "a holiday" } }));
     const { message } = await delivered;
     const expected = { senderId: bob.id, conversationId: dm.id, content: "Tuesday then?",
-      quote: available(source.id, "selection", "a holiday") };
+      quote: available(source.id, "selection", "a holiday", alice) };
     expect(message).toMatchObject(expected);
     const dms = await request("GET", `/conversations/${workspaceId}/dms`, alice.token);
     expect(dms.find((item: { id: string }) => item.id === dm.id)?.lastMessage)

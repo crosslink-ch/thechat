@@ -258,6 +258,13 @@ export interface MessageQuote {
   status: "available" | "edited" | "deleted";
   text: string | null;
   sourceEditedAt: string | null;
+  /**
+   * The quoted message's author while it exists. Null once it is deleted, and
+   * for a selection whose words its source does not show (not attributed).
+   * Absent from older servers.
+   */
+  senderId?: string | null;
+  senderName?: string | null;
 }
 
 /** Captured when forwarded, not resolved against the live source. The IDs
