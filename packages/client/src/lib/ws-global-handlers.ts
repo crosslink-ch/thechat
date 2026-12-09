@@ -9,6 +9,7 @@ import {
 } from "../stores/workspaces";
 import { useNotificationsStore } from "../stores/notifications";
 import { useActivityStore } from "../stores/activity";
+import { applyUnreadAnchor } from "../stores/manual-unread";
 import { useConversationsStore } from "../stores/conversations";
 import { usePresenceStore } from "../stores/presence";
 import {
@@ -159,6 +160,16 @@ export function registerGlobalWsHandlers(
     void messageQueryClient.invalidateQueries({
       queryKey: ["message-thread", conversationId],
     });
+  };
+
+  // Marked unread in one of this user's clients (this one included): the
+  // views open on it stop reading, and the badges come from a fresh snapshot.
+  const onMessagesMarkedUnread = (anchor: WsEvents["ws:messages_marked_unread"]) => {
+    applyUnreadAnchor(anchor);
+  };
+  // Another client read what was marked unread: refresh, never count down here.
+  const onManualUnreadsRead = () => {
+    void useActivityStore.getState().fetchActivity();
   };
 
   // One handler for the server's event and this client's own DELETE answer:
@@ -769,6 +780,8 @@ export function registerGlobalWsHandlers(
   wsEvents.on("ws:message_reactions_updated", onMessageReactionsUpdated);
   wsEvents.on("ws:message_deleted", onMessageDeleted);
   wsEvents.on("ws:message_edited", onMessageEdited);
+  wsEvents.on("ws:messages_marked_unread", onMessagesMarkedUnread);
+  wsEvents.on("ws:manual_unreads_read", onManualUnreadsRead);
   wsEvents.on("ws:member_joined", onMemberJoined);
   wsEvents.on("ws:member_role_changed", onMemberRoleChanged);
   wsEvents.on("ws:member_updated", onMemberUpdated);
@@ -795,6 +808,8 @@ export function registerGlobalWsHandlers(
     wsEvents.off("ws:message_reactions_updated", onMessageReactionsUpdated);
     wsEvents.off("ws:message_deleted", onMessageDeleted);
     wsEvents.off("ws:message_edited", onMessageEdited);
+    wsEvents.off("ws:messages_marked_unread", onMessagesMarkedUnread);
+    wsEvents.off("ws:manual_unreads_read", onManualUnreadsRead);
     wsEvents.off("ws:member_joined", onMemberJoined);
     wsEvents.off("ws:member_role_changed", onMemberRoleChanged);
     wsEvents.off("ws:member_updated", onMemberUpdated);

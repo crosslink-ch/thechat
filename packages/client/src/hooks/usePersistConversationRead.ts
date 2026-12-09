@@ -3,6 +3,7 @@ import type { ChatMessage } from "@thechat/shared";
 import { useActivityStore } from "../stores/activity";
 import { useAuthStore } from "../stores/auth";
 import { sessionGeneration } from "../lib/session-boundary";
+import type { UnreadVisit } from "../stores/manual-unread";
 import type { TaskReadSnapshot } from "./useChannelChat";
 
 function subscribeVisibility(onChange: () => void) {
@@ -23,12 +24,17 @@ function pageVisible() {
  * shown the message to anyone, so it waits until the page is visible again.
  * Otherwise a forgotten open tab would mark everything read and silence the
  * phone's background notifications.
+ *
+ * With an unread `visit`, nothing is read before the view took its New divider,
+ * and nothing the user marked unread while the view is open is read again
+ * until the view closes.
  */
 export function usePersistConversationRead(
   conversationId: string | null,
   messages: ChatMessage[],
   enabled = true,
   taskView?: { threadId: string | null; snapshot: TaskReadSnapshot | null },
+  visit?: UnreadVisit,
 ) {
   const markConversationRead = useActivityStore(
     (state) => state.markConversationRead,
@@ -46,15 +52,18 @@ export function usePersistConversationRead(
   // Switching scope or entering a draft ends the old opening. Returning to
   // General after a draft has the same scope ID but needs a fresh backlog.
   useEffect(() => { openedScope.current = null; }, [scope, enabled]);
+  const visitReady = visit ? visit.ready : true;
+  const visitHoldsAll = visit?.holdsAll ?? false;
   const renderedMessageIds = messages
     .filter((message) => message.conversationId === conversationId
-      && (!taskMode || message.threadId === taskThreadId))
+      && (!taskMode || message.threadId === taskThreadId)
+      && !visit?.holds(message))
     .map((message) => message.id)
     .filter((id) => !id.startsWith("optimistic:"));
   const renderedMessageKey = renderedMessageIds.join(",");
 
   useEffect(() => {
-    if (!enabled || !visible || !conversationId) return;
+    if (!enabled || !visible || !conversationId || !visitReady || visitHoldsAll) return;
     if (taskMode && (!snapshot
       || snapshot.conversationId !== conversationId || snapshot.threadId !== taskThreadId
       || snapshot.generation !== sessionGeneration()
@@ -85,5 +94,5 @@ export function usePersistConversationRead(
     });
     // The key is the stable identity of the exact rendered server message set.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, enabled, visible, markConversationRead, renderedMessageKey, taskMode, taskThreadId, snapshot, scope]);
+  }, [conversationId, enabled, visible, markConversationRead, renderedMessageKey, taskMode, taskThreadId, snapshot, scope, visitReady, visitHoldsAll]);
 }

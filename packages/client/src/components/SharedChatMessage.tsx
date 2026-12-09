@@ -8,6 +8,7 @@ import { useBotAppearance } from "../lib/bot-appearance";
 import { availableMessageActions } from "../lib/message-actions";
 import { QUOTE_SOURCE_ATTRIBUTE, quoteWholeMessage } from "../lib/message-quote";
 import { useAuthStore } from "../stores/auth";
+import { markMessageUnread } from "../stores/manual-unread";
 import {
   startEditingRow,
   stopEditingRow,
@@ -197,6 +198,7 @@ export function SharedChatMessage({
     requestDelete: changeable ? () => requestMessageDeletion(message) : undefined,
     requestQuote: quoteInto && saved ? () => quoteInto(quoteWholeMessage(message)) : undefined,
     requestForward: saved ? () => requestMessageForward(message) : undefined,
+    requestMarkUnread: saved ? () => markMessageUnread(message) : undefined,
     requestSelectText: !hoverDevice && quoteInto && saved && !editing ? () => setSelectingText(true) : undefined,
   };
   const actions = availableMessageActions(actionTarget);
