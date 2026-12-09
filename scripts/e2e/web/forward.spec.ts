@@ -43,9 +43,13 @@ test('desktop: forward an image from a channel to a DM, live for the recipient, 
   const boardRoom = await call(request, 'POST', '/conversations/channel',
     { workspaceId: f.workspace.id, name: 'Board room', isPrivate: true, memberIds: [f.b.user.id] }, f.a.accessToken);
   const privateNote = await call(request, 'POST', `/messages/${boardRoom.id}`, { content: 'Salary bands for next year are attached.' }, f.a.accessToken);
+  const oldLaunch = await call(request, 'POST', '/conversations/channel', { workspaceId: f.workspace.id, name: 'Old launch' }, f.a.accessToken);
+  await call(request, 'POST', `/conversations/channel/${oldLaunch.id}/archive`, undefined, f.a.accessToken);
 
   await login(page, f.alice);
-  await expect(page).toHaveURL(new RegExp(`/channel/${f.channel.id}`));
+  await expect(page).toHaveURL(/#\/channel\//);
+  await page.goto(`/#/channel/${f.channel.id}`);
+  await expect(page.locator('[contenteditable=true]')).toBeVisible();
   const bobContext = await browser.newContext({ ...info.project.use });
   const bob = await bobContext.newPage();
   bob.on('pageerror', error => errors.push(error.message));
@@ -57,7 +61,7 @@ test('desktop: forward an image from a channel to a DM, live for the recipient, 
   // Alice posts an image with a line of text in the public channel.
   const text = 'Release banner for Thursday';
   await page.locator('input[type=file]').setInputFiles([
-    { name: 'release-banner.png', mimeType: 'image/png', buffer: await readFile(resolve('packages/client/public/thechat.png')) },
+    { name: 'release-banner.png', mimeType: 'image/png', buffer: await readFile(resolve('packages/web/pwa/icons/icon-512.png')) },
   ]);
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled({ timeout: 30_000 });
   await page.locator('[contenteditable=true]').fill(text);
@@ -81,6 +85,8 @@ test('desktop: forward an image from a channel to a DM, live for the recipient, 
   const options = dialog.getByRole('radio');
   expect(await options.count()).toBeGreaterThanOrEqual(3); // the public channel, the private channel, Bob
   await expect(dialog.getByRole('radio', { name: 'Board room' })).toBeVisible();
+  // Nothing can be posted in an archived channel.
+  await expect(dialog.getByRole('radio', { name: 'Old launch' })).toHaveCount(0);
   // Search narrows the list; Enter picks the first match instead of sending.
   await dialog.getByRole('searchbox').fill('bob');
   await expect(options).toHaveCount(1);

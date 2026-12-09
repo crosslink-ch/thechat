@@ -21,9 +21,9 @@ export function forwardSourceLabel(forwarded: Pick<MessageForward, "sourceKind" 
   }
 }
 
-/** Shared by the card and the dialog's preview: the quote card's look. */
+/** Shared by the card and the dialog's preview: the quote card's look (without its width). */
 export const forwardCardClass =
-  "mb-1 mt-0.5 block w-full max-w-[34rem] rounded-md border-0 border-l-[3px] border-solid border-border-strong bg-white/[0.035] py-1.5 pl-2.5 pr-3 text-left";
+  "block rounded-md border-0 border-l-[3px] border-solid border-border-strong bg-white/[0.035] py-1.5 pl-2.5 pr-3 text-left";
 
 type ForwardHeaderFields = Pick<MessageForward, "sourceKind" | "conversationName" | "senderName" | "createdAt">;
 
@@ -71,7 +71,8 @@ export function ForwardedMessageCard({
   const navigate = useNavigate();
   const canOpen = useCanOpenOriginal(forwarded.messageId);
   return (
-    <div data-forwarded-card="" className={forwardCardClass}>
+    // As wide as its content (a short text with a picture stays small), up to the quote card's width.
+    <div data-forwarded-card="" className={`${forwardCardClass} mb-1 mt-0.5 w-fit min-w-[min(100%,16rem)] max-w-[min(100%,34rem)]`}>
       <span className="sr-only">Forwarded message: </span>
       <ForwardedHeader forwarded={forwarded} />
       {forwarded.text && (
@@ -88,7 +89,7 @@ export function ForwardedMessageCard({
           type="button"
           data-forward-original=""
           onClick={() => void navigate({ to: "/message/$messageId", params: { messageId: forwarded.messageId } })}
-          className="mt-1 inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 font-[inherit] text-[0.786rem] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-focus"
+          className="mt-1.5 inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 font-[inherit] text-[0.786rem] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-focus"
         >
           View original
           <ArrowUpRight size={12} aria-hidden="true" />

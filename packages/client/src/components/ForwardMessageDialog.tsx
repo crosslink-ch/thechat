@@ -399,7 +399,7 @@ function ForwardMessageDialog({ message, open, onClose }: { message: ChatMessage
                 </p>
               )}
 
-              <figure data-forward-preview="" className={`m-0 mb-3 max-w-none ${forwardCardClass}`}>
+              <figure data-forward-preview="" className={`m-0 mb-3 w-full ${forwardCardClass}`}>
                 <ForwardedHeader
                   forwarded={{
                     senderName: message.senderName,
@@ -459,7 +459,7 @@ function ForwardMessageDialog({ message, open, onClose }: { message: ChatMessage
                 role="radiogroup"
                 aria-label="Forward to"
                 onKeyDown={onListKeyDown}
-                className="mt-2 max-h-[14rem] min-h-[6rem] overflow-y-auto rounded-lg border border-border bg-base/60 p-1"
+                className="mt-2 max-h-[14rem] overflow-y-auto rounded-lg border border-border bg-base/60 p-1.5"
               >
                 {!directoryLoaded || !source.data ? (
                   <p className="m-0 px-2.5 py-2 text-[0.857rem] text-text-dimmed">
@@ -494,8 +494,8 @@ function ForwardMessageDialog({ message, open, onClose }: { message: ChatMessage
                 <span className="mb-1.5 block text-[0.857rem] font-medium text-text-secondary">
                   {selected ? (
                     <>
-                      To <span data-forward-to="" className="text-text">{destinationLabel(selected)}</span>
-                      {" "}- add a comment (optional)
+                      Add a comment for <span data-forward-to="" className="text-text">{destinationLabel(selected)}</span>{" "}
+                      (optional)
                     </>
                   ) : (
                     "Add a comment (optional)"
