@@ -218,6 +218,13 @@
       "when": 1796772849408,
       "tag": "0030_message_forwards",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796777573366,
+      "tag": "0031_manual_unread",
+      "breakpoints": true
     }
   ]
 }

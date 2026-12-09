@@ -388,7 +388,8 @@ async function buildMessagePayload(
     const [unread] = await db
       .select({ messageId: messageUnreads.messageId })
       .from(messageUnreads)
-      .where(and(eq(messageUnreads.messageId, messageId), eq(messageUnreads.userId, userId)))
+      .where(and(eq(messageUnreads.messageId, messageId), eq(messageUnreads.userId, userId),
+        eq(messageUnreads.manualOnly, false)))
       .limit(1);
     if (!unread) return null;
   }

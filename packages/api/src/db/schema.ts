@@ -396,6 +396,9 @@ export const messageUnreads = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    // Reopening a read message must not revive its delayed push notification.
+    manualOnly: boolean("manual_only").notNull().default(false),
+    manualAnchor: boolean("manual_anchor").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

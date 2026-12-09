@@ -607,7 +607,19 @@ export interface ActivityThreadItem {
   latestMessage: ActivityLatestMessage;
 }
 
+/** Selected message where the viewer placed a manual New divider. */
+export interface UnreadAnchor {
+  conversationId: string;
+  messageId: string;
+  /** Hermes task, or null for a channel/DM/General. */
+  threadId: string | null;
+  /** Reply thread root, or null for a timeline. */
+  parentMessageId: string | null;
+}
+
 export interface ActivitySnapshot {
+  /** One per manually marked scope. Absent when empty or on older servers. */
+  unreadAnchors?: UnreadAnchor[];
   /** Unread messages in conversations' main timelines. */
   items: ActivityItem[];
   /** Unread replies in followed threads. Absent on older servers. */
@@ -1103,6 +1115,8 @@ export interface MessageEdit {
 }
 
 export type WsServerEvent =
+  | ({ type: "messages_marked_unread" } & UnreadAnchor)
+  | { type: "manual_unreads_read"; conversationId: string | null }
   | ({ type: "message_edited" } & MessageEdit)
   | ({ type: "message_deleted" } & MessageDeletion)
   | { type: "auth_ok"; userId: string }

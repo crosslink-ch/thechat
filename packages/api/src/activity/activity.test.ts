@@ -1,13 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
+import { wsRoutes } from "../ws";
+import { buildPushPayload } from "../push/content";
 import { activityRoutes } from "./index";
 import { authRoutes } from "../auth";
 import { botRoutes } from "../bots";
 import { conversationRoutes } from "../conversations";
 import { db } from "../db";
-import { messages, users, workspaces } from "../db/schema";
+import { messageUnreads, messages, users, workspaceMembers, workspaces } from "../db/schema";
 import { recordMessageUnreads } from "../services/activity";
 import { inviteRoutes } from "../invites";
 import { messageRoutes } from "../messages";
@@ -169,6 +171,162 @@ async function taskFixture() {
   }
   return { owner, recipient, workspace, bot: bot.body, conversationId: dm.body.id as string, taskA: tasks[0], taskB: tasks[1] };
 }
+
+const markUnread = (conversationId: string, messageId: string, token?: string) =>
+  req("POST", `/activity/conversations/${conversationId}/unread`, { messageId }, token);
+const markRead = (conversationId: string, body: unknown, token: string) =>
+  req("POST", `/activity/conversations/${conversationId}/read`, body, token);
+const activity = async (token: string) => (await req("GET", "/activity", undefined, token)).body;
+const unreadIds = async (conversationId: string, userId: string) => new Set((await db
+  .select({ id: messageUnreads.messageId }).from(messageUnreads)
+  .where(and(eq(messageUnreads.conversationId, conversationId), eq(messageUnreads.userId, userId))))
+  .map(({ id }) => id));
+
+function nextFrame(socket: WebSocket, type: string) {
+  return new Promise<any>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Missing ${type}`)), 5000);
+    function receive(event: MessageEvent) {
+      const frame = JSON.parse(String(event.data));
+      if (frame.type !== type) return;
+      clearTimeout(timer);
+      socket.removeEventListener("message", receive);
+      resolve(frame);
+    }
+    socket.addEventListener("message", receive);
+  });
+}
+
+describe("Mark unread from a message", () => {
+  test("restores the selected DM suffix only for me, moves the divider, and does not revive push", async () => {
+    const author = await registerUser("Author");
+    const reader = await registerUser("Reader");
+    const workspace = await createSharedWorkspace(author, reader, "Manual unread");
+    const dm = await req("POST", "/conversations/dm", { workspaceId: workspace.id, otherUserId: reader.user.id }, author.token);
+    const room = dm.body.id as string;
+    const earlier = await sendMessage(author.token, room, "Earlier");
+    const first = await sendMessage(author.token, room, "Remember this");
+    const own = await sendMessage(reader.token, room, "My note");
+    const latest = await sendMessage(author.token, room, "Later");
+    // Independent transactions can commit messages in the same JS millisecond.
+    await db.update(messages).set({ createdAt: sql`'2026-01-01 00:00:00.000001+00'::timestamptz` }).where(eq(messages.id, earlier.id));
+    await db.update(messages).set({ createdAt: sql`'2026-01-01 00:00:00.000002+00'::timestamptz` }).where(eq(messages.id, first.id));
+    const source = { type: "message" as const, messageId: first.id };
+    expect(await buildPushPayload(source, reader.user.id)).toMatchObject({ kind: "direct_message" });
+    const before = await activity(author.token);
+    expect(before.totalUnreadMessages).toBe(1);
+    expect((await markRead(room, { messageIds: [first.id, earlier.id] }, reader.token)).body.totalUnreadMessages).toBe(1);
+    const anchor = { conversationId: room, messageId: first.id, parentMessageId: null, threadId: null };
+    for (let i = 0; i < 2; i++) {
+      expect(await markUnread(room.toUpperCase(), first.id.toUpperCase(), reader.token)).toEqual({ status: 200, body: anchor });
+      expect(await unreadIds(room, reader.user.id)).toEqual(new Set([first.id, own.id, latest.id]));
+      expect(await activity(reader.token)).toMatchObject({ totalUnreadMessages: 3, unreadAnchors: [anchor],
+        items: [{ conversationId: room, unreadCount: 3, latestMessage: { id: latest.id } }] });
+    }
+    expect(await buildPushPayload(source, reader.user.id)).toBeNull();
+    // The later message had never been read; its original push remains eligible.
+    expect(await buildPushPayload({ type: "message", messageId: latest.id }, reader.user.id)).toMatchObject({ kind: "direct_message" });
+    expect((await markUnread(room, own.id, reader.token)).status).toBe(200);
+    expect(await activity(reader.token)).toMatchObject({ totalUnreadMessages: 3, unreadAnchors: [{ ...anchor, messageId: own.id }] });
+    expect((await markRead(room, { messageIds: [first.id, own.id, latest.id] }, reader.token)).body)
+      .toEqual({ totalUnreadMessages: 0, items: [], threads: [] });
+    expect(await activity(author.token)).toEqual(before);
+  });
+
+  test("a broadcast reply marks its reply thread, not subsequent timeline or sibling replies", async () => {
+    const author = await registerUser("Thread author");
+    const reader = await registerUser("Thread reader");
+    const { channelId: room } = await createSharedWorkspace(author, reader, "Thread unread");
+    const root = await sendMessage(author.token, room, "Root");
+    const sibling = await sendMessage(author.token, room, "Sibling");
+    const reply = async (parentMessageId: string, content: string, alsoSendToConversation = false) => {
+      const r = await req("POST", `/messages/${room}`, { parentMessageId, content, alsoSendToConversation }, author.token);
+      expect(r.status).toBe(200);
+      return r.body.id as string;
+    };
+    await reply(root.id, "Older");
+    const broadcast = await reply(root.id, "Also in channel", true);
+    const later = await reply(root.id, "Thread only");
+    await reply(sibling.id, "Unrelated");
+    const timeline = await sendMessage(author.token, room, "Channel only");
+    expect((await req("POST", "/activity/read-all", {}, reader.token)).body.totalUnreadMessages).toBe(0);
+    expect(await markUnread(room, broadcast, reader.token)).toMatchObject({ status: 200, body: { parentMessageId: root.id } });
+    expect(await unreadIds(room, reader.user.id)).toEqual(new Set([broadcast, later]));
+    const page = await req("GET", `/messages/${room}/threads/${root.id}`, undefined, reader.token);
+    expect(page.body.following).toBe(false);
+    expect(new Set(page.body.unreadMessageIds)).toEqual(new Set([broadcast, later]));
+    expect(await activity(reader.token)).toMatchObject({ threads: [{ rootMessageId: root.id, unreadCount: 1 }],
+      items: [{ conversationId: room, unreadCount: 1 }] });
+    // Timeline marks do not consume the separate thread anchor, even when both include a broadcast.
+    expect((await markUnread(room, sibling.id, reader.token)).status).toBe(200);
+    expect(await unreadIds(room, reader.user.id)).toEqual(new Set([sibling.id, broadcast, later, timeline.id]));
+    expect((await activity(reader.token)).unreadAnchors).toHaveLength(2);
+    const readThread = await markRead(room, { all: true, rootMessageId: root.id }, reader.token);
+    expect(readThread.body).toMatchObject({ totalUnreadMessages: 2, threads: [], unreadAnchors: [{ messageId: sibling.id }] });
+    expect((await markRead(room, { all: true }, reader.token)).body.totalUnreadMessages).toBe(0);
+  });
+
+  test("refuses nonmembers, mismatched IDs, bots and target-user overrides; keeps tasks separate", async () => {
+    const { owner, recipient, workspace, bot, conversationId: room, taskA, taskB } = await taskFixture();
+    const a = await sendMessage(bot.apiKey, room, "First A", taskA);
+    const b = await sendMessage(bot.apiKey, room, "B", taskB);
+    const last = await sendMessage(bot.apiKey, room, "Second A", taskA);
+    await sendMessage(bot.apiKey, room, "General");
+    await markRead(room, { all: true }, recipient.token);
+    expect((await markUnread(room, a.id)).status).toBe(401);
+    expect((await markUnread(room, a.id, owner.token)).status).toBe(403);
+    expect((await markUnread(room, a.id, bot.apiKey)).status).toBe(403);
+    expect((await markUnread(workspace.channelId, b.id, recipient.token)).status).toBe(404);
+    expect((await markUnread(room, crypto.randomUUID(), recipient.token)).status).toBe(404);
+    expect((await req("POST", `/activity/conversations/${room}/unread`, { messageId: a.id, userId: owner.user.id }, recipient.token)).status).toBe(400);
+    expect((await markUnread(room, "invalid", recipient.token)).status).toBe(400);
+    expect((await activity(recipient.token)).totalUnreadMessages).toBe(0);
+    expect((await markUnread(room, a.id, recipient.token)).body.threadId).toBe(taskA);
+    expect(await unreadIds(room, recipient.user.id)).toEqual(new Set([a.id, last.id]));
+    expect(await unreadIds(room, owner.user.id)).toEqual(new Set());
+    // A surviving DM participation row alone does not grant workspace access.
+    await db.delete(workspaceMembers).where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, recipient.user.id)));
+    expect((await markUnread(room, b.id, recipient.token)).status).toBe(403);
+    expect(await unreadIds(room, recipient.user.id)).toEqual(new Set([a.id, last.id]));
+    expect((await activity(recipient.token)).totalUnreadMessages).toBe(0);
+  });
+
+  test("both of my signed-in sockets receive the divider, not another member's socket", async () => {
+    const author = await registerUser("Sender");
+    const reader = await registerUser("Reader");
+    const { channelId: room } = await createSharedWorkspace(author, reader, "Realtime unread");
+    const target = await sendMessage(author.token, room, "Mark me");
+    const login = await req("POST", "/auth/login", { email: reader.user.email, password: "password123" });
+    expect(login.status).toBe(200);
+    const server = new Elysia().use(wsRoutes).listen({ port: 0, hostname: "127.0.0.1" });
+    const sockets: WebSocket[] = [];
+    try {
+      for (const [user, token] of [[reader.user.id, reader.token], [reader.user.id, login.body.accessToken], [author.user.id, author.token]]) {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.server!.port}/ws`);
+        sockets.push(ws);
+        const authenticated = nextFrame(ws, "auth_ok");
+        ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token }));
+        expect((await authenticated).userId).toBe(user);
+      }
+      const peerFrames: string[] = [];
+      sockets[2]!.onmessage = e => peerFrames.push(JSON.parse(String(e.data)).type);
+      const received = Promise.all(sockets.slice(0, 2).map(ws => nextFrame(ws, "messages_marked_unread")));
+      const marked = await markUnread(room, target.id, reader.token);
+      expect(marked.status).toBe(200);
+      for (const frame of await received) expect(frame).toEqual({ type: "messages_marked_unread", ...marked.body });
+      const cleared = Promise.all(sockets.slice(0, 2).map(ws => nextFrame(ws, "manual_unreads_read")));
+      expect((await markRead(room, { messageIds: [target.id] }, reader.token)).body.totalUnreadMessages).toBe(0);
+      for (const frame of await cleared) expect(frame).toEqual({ type: "manual_unreads_read", conversationId: room });
+      const pong = nextFrame(sockets[2]!, "pong");
+      sockets[2]!.send(JSON.stringify({ type: "ping" }));
+      await pong;
+      expect(peerFrames).not.toContain("messages_marked_unread");
+      expect(peerFrames).not.toContain("manual_unreads_read");
+    } finally {
+      for (const socket of sockets) socket.close();
+      await server.stop(true);
+    }
+  });
+});
 
 describe("Task opening backlog", () => {
   test("tolerates deleted snapshot IDs but rejects sibling and cross-conversation IDs", async () => {

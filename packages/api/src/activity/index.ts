@@ -6,6 +6,7 @@ import {
   listActivity,
   markAllActivityRead,
   markConversationRead,
+  markMessagesUnread,
 } from "../services/activity";
 import { listFollowedThreads } from "../services/messages";
 import { ServiceError } from "../services/errors";
@@ -55,6 +56,20 @@ export const activityRoutes = new Elysia({ prefix: "/activity" })
       return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
     }
     return listFollowedThreads(user.id, parsed.data);
+  })
+  .post("/conversations/:conversationId/unread", async ({ params, body, user, set }) => {
+    const parsed = z.object({ messageId: z.string().uuid() }).strict().safeParse(body);
+    if (!parsed.success || !z.string().uuid().safeParse(params.conversationId).success) {
+      set.status = 400;
+      return { error: "Expected a conversation UUID and a messageId UUID" };
+    }
+    try {
+      return await markMessagesUnread(params.conversationId, user.id, parsed.data.messageId);
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      set.status = error.status;
+      return { error: error.message };
+    }
   })
   .post(
     "/conversations/:conversationId/read",
