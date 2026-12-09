@@ -68,6 +68,11 @@ function serviceErrorResponse(error: unknown, set: { status?: number | string })
   throw error;
 }
 
+const forwardSchema = z.object({
+  destinationConversationId: z.string().uuid(),
+  clientMessageId: z.string().min(1).max(255),
+  comment: messageBodyFields.content,
+}).strict();
 const editSchema = z.object(messageBodyFields).strict();
 const messagePathSchema = z.object({ conversationId: z.string().uuid(), messageId: z.string().uuid() });
 
@@ -111,6 +116,22 @@ export const messageRoutes = new Elysia({ prefix: "/messages" })
       }
     },
   )
+
+  .post("/:conversationId/:messageId/forward", async ({ params, body, user, set, request, server }) => {
+    const parsed = forwardSchema.safeParse(body);
+    if (!messagePathSchema.safeParse(params).success || !parsed.success) {
+      set.status = 400;
+      return { error: "Invalid forward request" };
+    }
+    try {
+      // Allow the bounded storage copy and worker validation to finish on this request.
+      server?.timeout(request, 90);
+      return await sendMessage(parsed.data.destinationConversationId, user.id, user.name,
+        parsed.data.comment ?? "", { clientMessageId: parsed.data.clientMessageId, forward: params });
+    } catch (error) {
+      return serviceErrorResponse(error, set);
+    }
+  })
 
   .patch("/:conversationId/:messageId", async ({ params, body, user, set }) => {
     if (!messagePathSchema.safeParse(params).success) {

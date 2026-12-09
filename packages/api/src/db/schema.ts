@@ -15,7 +15,7 @@ import {
   foreignKey,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
-import type { BotCommandPublic, ChatMessagePart, MessageContentFormat } from "@thechat/shared";
+import type { BotCommandPublic, ChatMessagePart, MessageContentFormat, MessageForward } from "@thechat/shared";
 import type { DomainEventEnvelope } from "../events/envelope";
 
 // -- Enums --
@@ -270,6 +270,8 @@ export const messages = pgTable(
     // The FK-protected live relation (including selected text) is below.
     quoteSourceId: uuid("quote_source_id"),
     quoteSelectionHash: varchar("quote_selection_hash", { length: 64 }),
+    // Destination-owned snapshot, intentionally without an FK to the source.
+    forwarded: jsonb("forwarded").$type<MessageForward>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -294,6 +296,9 @@ export const messages = pgTable(
     }).onDelete("cascade"),
     // Case-insensitive substring search (ILIKE) over message text.
     index("messages_content_trgm_idx").using("gin", t.content.op("gin_trgm_ops")),
+    index("messages_forwarded_text_trgm_idx")
+      .using("gin", sql`(${t.forwarded} ->> 'text') gin_trgm_ops`)
+      .where(sql`${t.forwarded} IS NOT NULL`),
     uniqueIndex("messages_sender_client_message_idx").on(
       t.senderId,
       t.clientMessageId,

@@ -51,6 +51,7 @@ import {
 import { createChatMessageSentV1 } from "../events/envelope";
 import { enqueueDomainEvent } from "../events/outbox";
 import { resolveMessageBotTargetIds } from "./message-bot-targets";
+import { forwardSuffix } from "./message-forward";
 import { botMessageQuote } from "./message-quotes";
 import {
   canonicalizeMessageBody,
@@ -910,8 +911,7 @@ async function handleWebhookInvocation(invocationId: string, signal?:AbortSignal
     event: "mention",
     message: {
       id: loaded.triggerMessage.id,
-      content: loaded.triggerMessage.content,
-      ...structuredMessageFields(loaded.triggerMessage),
+      ...botDeliveryBody(loaded.triggerMessage),
       conversationId: loaded.triggerMessage.conversationId,
       threadId: loaded.triggerMessage.threadId,
       senderId: loaded.triggerMessage.senderId,
@@ -1195,20 +1195,18 @@ export async function claimHermesPlatformEvents(botId: string, limit = 10): Prom
   );
 }
 
-/**
- * Mentions by ID for outbound consumers (webhooks, Hermes). Present only for a
- * "parts-v1" message; `content` stays the readable projection for consumers
- * that only read text.
- */
-function structuredMessageFields(message: {
-  contentFormat: string;
-  parts: unknown;
-}) {
-  if (message.contentFormat !== "parts-v1") return {};
-  // An attachment-only parts-v1 message stores no parts: it is still parts-v1.
+type DeliveryMessage = Pick<typeof messages.$inferSelect, "content" | "contentFormat" | "parts" | "forwarded">;
+
+
+function botDeliveryBody(message: DeliveryMessage) {
+  const suffix = forwardSuffix(message.forwarded, message.content);
+  const content = message.content + suffix;
+  if (message.contentFormat !== "parts-v1") return { content };
+  const parts = isStoredChatParts(message.parts) ? message.parts : [];
   return {
+    content,
     contentFormat: "parts-v1" as const,
-    parts: isStoredChatParts(message.parts) ? message.parts : [],
+    parts: suffix ? [...parts, { type: "text" as const, text: suffix }] : parts,
   };
 }
 
@@ -1218,14 +1216,14 @@ function structuredMessageFields(message: {
  * A message that is only the mention falls back to its readable content.
  */
 function hermesPromptText(
-  message: { content: string; contentFormat: string; parts: unknown },
+  message: DeliveryMessage,
   botUserId: string,
   botName: string,
 ) {
-  if (message.contentFormat === "parts-v1" && isStoredChatParts(message.parts)) {
-    return hermesPromptFromParts(message.parts, botUserId) || message.content;
-  }
-  return stripBotMention(message.content, botName) || message.content;
+  const comment = message.contentFormat === "parts-v1" && isStoredChatParts(message.parts)
+    ? hermesPromptFromParts(message.parts, botUserId)
+    : stripBotMention(message.content, botName);
+  return (comment + forwardSuffix(message.forwarded, comment)) || message.content;
 }
 
 async function prepareHermesPlatformEvent(
@@ -1235,6 +1233,7 @@ async function prepareHermesPlatformEvent(
   const loaded = await loadInvocationContext(invocationId);
   if (!loaded || loaded.bot.kind !== "hermes") return null;
 
+  const { content: messageContent, ...structuredFields } = botDeliveryBody(loaded.triggerMessage);
   const text = hermesPromptText(loaded.triggerMessage, loaded.bot.userId, loaded.botName);
   const attachmentMetadata = loaded.bot.attachmentAccess
     ? await messageAttachmentsForBotDelivery(loaded.triggerMessage.id)
@@ -1260,8 +1259,8 @@ async function prepareHermesPlatformEvent(
     ...(sessionIntent ? { sessionIntent } : {}),
     ...(project ? { projectId: project.id } : {}),
     messageId: loaded.triggerMessage.id,
-    messageContent: loaded.triggerMessage.content,
-    ...structuredMessageFields(loaded.triggerMessage),
+    messageContent,
+    ...structuredFields,
     text,
     attachments: attachmentMetadata,
     triggeredAt: loaded.triggerMessage.createdAt.toISOString(),
@@ -1279,7 +1278,7 @@ async function prepareHermesPlatformEvent(
       ...(sessionIntent ? { sessionIntent } : {}),
       ...(project ? { project } : {}),
       text,
-      ...structuredMessageFields(loaded.triggerMessage),
+      ...structuredFields,
       attachments: attachmentMetadata,
       messageId: loaded.triggerMessage.id,
       sender: {

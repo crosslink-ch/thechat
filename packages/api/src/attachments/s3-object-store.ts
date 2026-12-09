@@ -135,6 +135,7 @@ export class S3ObjectStore implements ObjectStore {
     sizeBytes: number;
     checksumSha256Base64: string;
     expiresInSeconds: number;
+    serverSide?: boolean;
   }): Promise<PresignedRequest> {
     return withSpan(
       "attachment.s3.presign_upload",
@@ -149,7 +150,7 @@ export class S3ObjectStore implements ObjectStore {
           ChecksumAlgorithm: ChecksumAlgorithm.SHA256,
           ChecksumSHA256: input.checksumSha256Base64,
         });
-        const url = await getSignedUrl(this.signingClient, command, {
+        const url = await getSignedUrl(input.serverSide ? this.client : this.signingClient, command, {
           expiresIn: input.expiresInSeconds,
           unhoistableHeaders: new Set([
             "x-amz-checksum-sha256",

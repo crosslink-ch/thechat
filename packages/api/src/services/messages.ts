@@ -12,6 +12,11 @@ import type {
   WsServerEvent,
 } from "@thechat/shared";
 import { channelDisplayName } from "@thechat/shared";
+import { captureForward, type ForwardSource } from "./message-forward";
+import {
+  cleanupForwardAttachmentCopies, forwardAttachmentIdsForSend, stageForwardAttachments,
+  waitForForwardAttachmentCopies, type ForwardAttachmentCopy,
+} from "../attachments/forward";
 import { attachmentsByMessageIds } from "../attachments/public";
 import { loadAttachmentConfig } from "../attachments/config";
 import { db } from "../db";
@@ -80,6 +85,7 @@ export const publicMessageColumns = {
   editedAt: messages.editedAt,
   quoteSourceId: messages.quoteSourceId,
   quoteSelectionHash: messages.quoteSelectionHash,
+  forwarded: messages.forwarded,
   interim: messages.interim,
   createdAt: messages.createdAt,
   senderName: users.name,
@@ -102,6 +108,7 @@ type PublicMessageRow = {
   parts: typeof messages.$inferSelect.parts;
   quoteSourceId: string | null;
   quoteSelectionHash: string | null;
+  forwarded: typeof messages.$inferSelect.forwarded;
   interim?: boolean;
   editedAt: Date | null;
   createdAt: Date;
@@ -236,6 +243,7 @@ export async function sendMessage(
     clientMessageId?: string | null;
     attachmentIds?: string[];
     quote?: MessageQuoteDraft | null;
+    forward?: ForwardSource;
     afterWorkspaceLocked?: () => Promise<void>;
   } = {},
 ) {
@@ -245,7 +253,7 @@ export async function sendMessage(
   const quote = options.quote;
   const quoteSelectionHash = selectionHash(quote);
   const config = loadAttachmentConfig();
-  if (!messageBodyHasText(body) && attachmentIds.length === 0) {
+  if (!options.forward && !messageBodyHasText(body) && attachmentIds.length === 0) {
     throw new ServiceError(
       "Message text or at least one attachment is required",
       400,
@@ -273,7 +281,8 @@ export async function sendMessage(
       "thechat.message.content_format": body.format,
     },
     async (span) => {
-      const result = await db.transaction(async (tx) => {
+      const copies: ForwardAttachmentCopy[] = [];
+      const persistMessage = () => db.transaction(async (tx) => {
         const participant = await requireConversationMutationAccess(
           tx,
           conversationId,
@@ -324,6 +333,7 @@ export async function sendMessage(
             parentMessageId,
             body,
             attachmentIds,
+            forward: options.forward,
             quote,
           });
           return {
@@ -337,6 +347,9 @@ export async function sendMessage(
         // Validate every reference against the conversation, resolve labels
         // and derive the readable content, in the send transaction.
         const canonical = await canonicalizeMessageBody(tx, conversationId, body);
+        const forwarded = options.forward
+          ? await captureForward(tx, userId, participant.workspaceId, options.forward)
+          : null;
         const [inserted] = await tx
           .insert(messages)
           .values({
@@ -349,6 +362,7 @@ export async function sendMessage(
             content: canonical.content,
             contentFormat: canonical.contentFormat,
             parts: canonical.parts,
+            forwarded,
             quoteSourceId: quote?.messageId,
             quoteSelectionHash,
           })
@@ -370,6 +384,7 @@ export async function sendMessage(
             parentMessageId,
             body,
             attachmentIds,
+            forward: options.forward,
             quote,
           });
           return {
@@ -387,7 +402,9 @@ export async function sendMessage(
 
         await attachReadyAttachments(tx, {
           messageId: inserted.id,
-          attachmentIds,
+          attachmentIds: forwarded
+            ? await forwardAttachmentIdsForSend(tx, forwarded.messageId, userId, copies)
+            : attachmentIds,
           conversationId,
           uploaderId: userId,
         });
@@ -438,20 +455,44 @@ export async function sendMessage(
           conversationType: participant.conversationType,
           duplicate: false,
         };
-      }).catch((error) => {
+      });
+
+      const prepareAndSend = async () => {
+        const source = options.forward;
+        if (source) {
+          // Prepare destination-owned files without holding the send transaction
+          // open while the worker validates them. Recheck access before binding.
+          await db.transaction(async (tx) => {
+            const dest = await requireConversationMutationAccess(tx, conversationId, userId);
+            if (await findIdempotentMessage(tx, userId, clientMessageId)) return;
+            await rejectRetiredSendKey(tx, userId, clientMessageId);
+            await captureForward(tx, userId, dest.workspaceId, source);
+            await stageForwardAttachments(tx, { sourceMessageId: source.messageId, conversationId, senderId: userId }, copies);
+          });
+          await waitForForwardAttachmentCopies(copies);
+        }
+        return persistMessage();
+      };
+      const result = await prepareAndSend().catch(async (error) => {
+        if (copies.length) await cleanupForwardAttachmentCopies(copies);
         span.setAttribute("thechat.message.outcome", messageFailureOutcome(error));
         throw error;
       });
+      if (result.duplicate && copies.length) await cleanupForwardAttachmentCopies(copies);
       if (!result.duplicate) {
         // Child spans inside the callback report only staged transactional
         // work. The enclosing message span is the first observer of commit.
         span.setAttribute("thechat.outbox.outcome", "committed");
-        if (attachmentIds.length > 0) {
+        if (attachmentIds.length || copies.length) {
           span.setAttribute("thechat.attachment.binding_outcome", "committed");
         }
       }
 
-      const attachmentMap = await attachmentsByMessageIds([result.message.id]);
+      // A bot can replay its own forward after its attachment grant is revoked.
+      // It can still read the destination message, but not the file metadata.
+      const hideReplayFiles = result.duplicate && result.senderType === "bot" &&
+        !(await canUserAccessAttachments(db, userId));
+      const attachmentMap = hideReplayFiles ? new Map() : await attachmentsByMessageIds([result.message.id]);
       const reactions = result.duplicate
         ? (await messageReactionsByMessageIds([result.message.id], userId)).get(
             result.message.id,
@@ -698,6 +739,7 @@ export async function assertIdempotentCommandMatches(
     /** Legacy text or the request's canonical body. */
     body: MessageBody | string;
     quote?: MessageQuoteDraft | null;
+    forward?: ForwardSource;
     attachmentIds: string[];
   },
 ) {
@@ -705,13 +747,16 @@ export async function assertIdempotentCommandMatches(
     typeof command.body === "string"
       ? { format: "legacy-text", content: command.body }
       : command.body;
-  const links = await tx
+  // Forward attachment IDs are generated by the server, not command input.
+  const links = command.forward ? [] : await tx
     .select({ attachmentId: messageAttachments.attachmentId })
     .from(messageAttachments)
     .where(eq(messageAttachments.messageId, existing.id))
     .orderBy(asc(messageAttachments.position));
   const existingAttachmentIds = links.map((link) => link.attachmentId);
   if (
+    existing.forwarded?.messageId !== command.forward?.messageId ||
+    existing.forwarded?.conversationId !== command.forward?.conversationId ||
     existing.conversationId !== command.conversationId ||
     existing.threadId !== command.threadId ||
     (command.parentMessageId !== undefined &&
@@ -859,6 +904,7 @@ function toChatMessage(
     senderType: row.senderType,
     editedAt: row.editedAt?.toISOString() ?? null,
     quote,
+    forwarded: row.forwarded,
     content: row.content,
     ...(row.contentFormat === "parts-v1" ? { contentFormat: "parts-v1" as const } : {}),
     parts: row.parts ?? null,
