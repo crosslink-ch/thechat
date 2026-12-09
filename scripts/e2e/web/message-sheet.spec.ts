@@ -93,7 +93,7 @@ test('phone: hold a message for its actions, react from recents and every emoji,
   expect(await quick.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))))
     .toEqual(['React with thumbs up sign', 'React with heavy black heart', 'React with face with tears of joy', 'React with party popper', 'React with person with folded hands', 'Add reaction']);
   const actionNames = await sheet.locator('[data-action]').evaluateAll(buttons => buttons.map(b => b.textContent));
-  expect(actionNames).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Quote message', 'Select text', 'Forward message']);
+  expect(actionNames).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Quote message', 'Select text', 'Forward message', 'Mark unread']);
   await evidence(page, `${project}-390-2-hold-sheet`);
 
   // A recent reaction, end to end.

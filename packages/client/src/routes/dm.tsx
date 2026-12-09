@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useParams, useSearch } from "@tanstack/react-router";
 import { useAuthStore } from "../stores/auth";
 import { useActivityStore } from "../stores/activity";
+import { useConversationsStore } from "../stores/conversations";
 import { useDmHeaderIdentity } from "../stores/chat-header";
 import {
   useBotRuntime,
@@ -23,6 +24,7 @@ import {
 } from "../stores/composer-drafts";
 import { useChannelChat } from "../hooks/useChannelChat";
 import { usePersistConversationRead } from "../hooks/usePersistConversationRead";
+import { useUnreadVisit } from "../stores/manual-unread";
 import { ChannelChatView } from "../components/ChannelChatView";
 import { HermesDmChatView } from "../components/HermesDmChatView";
 import { HermesRuntimePanel } from "../components/HermesRuntimePanel";
@@ -93,6 +95,12 @@ export function DmRoute() {
     () => conversation?.participants.find((p) => p.userId !== user?.id) ?? null,
     [conversation, user?.id],
   );
+  // The sidebar shows this DM's unread state on the person, also when the
+  // latest unread message is the user's own (after "Mark unread").
+  useEffect(() => {
+    if (!otherParticipant || conversation?.id !== conversationId) return;
+    useConversationsStore.getState().rememberDirectConversation(otherParticipant.userId, conversationId);
+  }, [conversation?.id, conversationId, otherParticipant]);
   const progressBotAppearances = useMemo(
     () => new Map<string, BotAppearance>(
       conversation?.participants.flatMap((participant) =>
@@ -271,11 +279,21 @@ export function DmRoute() {
     wsSendMessage,
     selfUser: user,
   });
+  // Marked unread: New shows at that message; while this DM, task or General
+  // stays open it is not read again.
+  const unreadView = useMemo(
+    () => (chatConversationId && !draftTaskActive
+      ? { conversationId: chatConversationId, threadId: isHermesDm ? activeThreadId : null, rootMessageId: null }
+      : null),
+    [activeThreadId, chatConversationId, draftTaskActive, isHermesDm],
+  );
+  const unreadVisit = useUnreadVisit(unreadView);
   usePersistConversationRead(
     chatConversationId,
     channelChat.messages,
     !draftTaskActive && !channelChat.loading,
     isHermesDm ? { threadId: activeThreadId, snapshot: channelChat.taskReadSnapshot } : undefined,
+    unreadVisit,
   );
 
   // "Open conversation" from a message: open this chat at that message. A
@@ -826,6 +844,7 @@ export function DmRoute() {
             composerKey={draftComposerRevision}
             jump={jump}
             onJumpDone={onJumpDone}
+            unreadDividerId={draftTaskActive ? null : unreadVisit.divider}
           />
         ) : (
           <ChannelChatView
@@ -852,6 +871,7 @@ export function DmRoute() {
             onOpenThread={replyThreads.onOpenThread}
             openThreadRootId={replyThreads.openThreadRootId}
             unreadThreadRootIds={replyThreads.unreadThreadRootIds}
+            unreadDividerId={unreadVisit.divider}
           />
         )}
       </div>

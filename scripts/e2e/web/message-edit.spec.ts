@@ -100,7 +100,7 @@ test('desktop: the author edits inline from More or with Up arrow; the other per
     // Nobody edits someone else's message: no Edit in Bob's menu on Alice's
     // message or in Alice's on Bob's, and the API refuses both ways.
     let menu = await openMoreMenu(bob, timelineRow(bob, target.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Quote message', 'Forward message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Quote message', 'Forward message', 'Mark unread']);
     await closeMenu(bob);
     menu = await openMoreMenu(page, timelineRow(page, bobNote.id));
     await expect(menu.getByRole('menuitem', { name: 'Edit message' })).toHaveCount(0);
@@ -110,7 +110,7 @@ test('desktop: the author edits inline from More or with Up arrow; the other per
 
     // Alice's own message: Edit message in More, before Delete.
     menu = await openMoreMenu(page, timelineRow(page, target.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Quote message', 'Forward message', 'Delete message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Quote message', 'Forward message', 'Mark unread', 'Delete message']);
     await evidence(page, 'edit-desktop-01-more-menu');
     await menu.getByRole('menuitem', { name: 'Edit message' }).click();
 
@@ -312,14 +312,14 @@ test('phone: hold your own message for Edit; Save and Cancel fit the screen; the
     // Bob's sheet on Alice's message has no Edit.
     await holdMessage(bob, timelineRow(bob, target.id), project);
     await expect(sheet(bob)).toBeVisible();
-    expect(await actions(bob)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Quote message', 'Select text', 'Forward message']);
+    expect(await actions(bob)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Quote message', 'Select text', 'Forward message', 'Mark unread']);
     await bob.keyboard.press('Escape');
     await expect(sheet(bob)).toHaveCount(0);
 
     // Alice's own message: Edit message, before Delete.
     await holdMessage(page, timelineRow(page, target.id), project);
     await expect(sheet(page)).toBeVisible();
-    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Edit message', 'Quote message', 'Select text', 'Forward message', 'Delete message']);
+    expect(await actions(page)).toEqual(['Reply in thread', 'Copy text', 'Copy link to message', 'Edit message', 'Quote message', 'Select text', 'Forward message', 'Mark unread', 'Delete message']);
     if (shots) await evidence(page, 'edit-phone-01-hold-sheet');
     await sheet(page).getByRole('button', { name: 'Edit message', exact: true }).click();
     await expect(sheet(page)).toHaveCount(0);

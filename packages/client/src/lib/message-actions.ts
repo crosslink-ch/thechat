@@ -1,4 +1,4 @@
-import { Copy, Forward, Link, MessageSquareText, Pencil, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
+import { Copy, Forward, Link, Mail, MessageSquareText, Pencil, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
 import { isWeb } from "../platform/environment";
 
 /** What the message actions need to know about one message. */
@@ -28,6 +28,11 @@ export interface MessageActionTarget {
   requestSelectText?: () => void;
   /** Opens the Forward dialog (a copy of the message into another channel or DM). */
   requestForward?: () => void;
+  /**
+   * Marks this message and everything after it (in its conversation, task or
+   * reply thread) unread for the signed-in user only. Any saved message.
+   */
+  requestMarkUnread?: () => Promise<void>;
   /**
    * Asks to delete the message for everyone (the confirmation). Present only
    * on the signed-in user's own saved messages, where the conversation still
@@ -117,6 +122,16 @@ export const MESSAGE_ACTIONS: readonly MessageAction[] = [
     toolbar: "more",
     available: (target) => target.saved && Boolean(target.requestForward),
     run: (target) => target.requestForward?.(),
+  },
+  {
+    id: "mark-unread",
+    label: "Mark unread",
+    icon: Mail,
+    toolbar: "more",
+    available: (target) => target.saved && Boolean(target.requestMarkUnread),
+    run: (target) => target.requestMarkUnread?.(),
+    done: "Marked unread",
+    failed: "Could not mark as unread. Try again.",
   },
   // Destructive, so it stays the last entry.
   {

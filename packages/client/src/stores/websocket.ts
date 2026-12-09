@@ -218,6 +218,15 @@ function doConnect() {
         parentMessageId: event.parentMessageId ?? null,
         rootThread: event.rootThread ?? null,
       });
+    } else if (event.type === "messages_marked_unread") {
+      wsEvents.emit("ws:messages_marked_unread", {
+        conversationId: event.conversationId,
+        messageId: event.messageId,
+        threadId: event.threadId ?? null,
+        parentMessageId: event.parentMessageId ?? null,
+      });
+    } else if (event.type === "manual_unreads_read") {
+      wsEvents.emit("ws:manual_unreads_read", { conversationId: event.conversationId ?? null });
     } else if (event.type === "message_reactions_updated") {
       wsEvents.emit("ws:message_reactions_updated", {
         conversationId: event.conversationId,

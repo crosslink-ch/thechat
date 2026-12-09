@@ -131,7 +131,7 @@ test('desktop: quote a selection and a whole message, in a channel and a thread,
     const panel = page.getByTestId('thread-panel');
     await expect(panelRow(page, docs.id)).toBeVisible();
     const menu = await openMoreMenu(page, panelRow(page, docs.id));
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Quote message', 'Forward message']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Quote message', 'Forward message', 'Mark unread']);
     await menu.getByRole('menuitem', { name: 'Quote message' }).click();
     const threadDraft = threadComposer(page).locator('[data-composer-quote]');
     await expect(threadDraft).toHaveAttribute('data-quote-kind', 'whole');

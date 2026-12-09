@@ -8,6 +8,7 @@ import { defaultChannel, useWorkspacesStore } from "../stores/workspaces";
 import { composerDraftKey } from "../stores/composer-drafts";
 import { useChannelChat } from "../hooks/useChannelChat";
 import { usePersistConversationRead } from "../hooks/usePersistConversationRead";
+import { useUnreadVisit } from "../stores/manual-unread";
 import { ChannelChatView } from "../components/ChannelChatView";
 import {
   ArchivedChannelNotice,
@@ -152,10 +153,18 @@ export function ChannelRoute() {
     wsSendMessage,
     selfUser: user,
   });
+  // Marked unread: New shows at that message; while the channel stays open
+  // it is not read again.
+  const unreadVisit = useUnreadVisit(useMemo(
+    () => ({ conversationId: channelId, threadId: null, rootMessageId: null }),
+    [channelId],
+  ));
   usePersistConversationRead(
     channelId,
     channelChat.messages,
     !channelChat.loading,
+    undefined,
+    unreadVisit,
   );
   // "Open conversation" from a message: open the channel at that message.
   const { jump, onJumpDone } = usePendingMessageJump(channelId);
@@ -285,6 +294,7 @@ export function ChannelRoute() {
           onOpenThread={replyThreads.onOpenThread}
           openThreadRootId={replyThreads.openThreadRootId}
           unreadThreadRootIds={replyThreads.unreadThreadRootIds}
+          unreadDividerId={unreadVisit.divider}
           onSecureInput={async (event, response) => {
             if (!isAuthenticated(token) || user?.type !== "human" ||
                 event.conversationId !== channelId || event.payload?.requesterUserId !== user.id) {

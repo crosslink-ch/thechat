@@ -12,6 +12,7 @@ import type {
   MessageEdit,
   MessageThreadSummary,
   TaskProjectPublic,
+  UnreadAnchor,
   WorkspaceChannel,
   WorkspaceMember,
   WorkspaceMemberRole,
@@ -40,6 +41,10 @@ export type WsEvents = {
   "ws:message_deleted": MessageDeletion;
   /** The author changed a message's text: from the server, or this client's own PATCH answer. */
   "ws:message_edited": MessageEdit;
+  /** This user marked messages unread (in any of their clients). */
+  "ws:messages_marked_unread": UnreadAnchor;
+  /** A read removed messages this user had marked unread; null for read-all. */
+  "ws:manual_unreads_read": { conversationId: string | null };
   "ws:message_error": {
     conversationId: string;
     clientMessageId: string;

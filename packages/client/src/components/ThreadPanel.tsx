@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Bell, BellOff, Hash, X } from "lucide-react";
 import { Markdown } from "./Markdown";
 import { InputBar, type InputSendResult } from "./InputBar";
@@ -6,11 +6,13 @@ import { MessageSendError } from "./MessageSendError";
 import { QuoteComposerProvider } from "./MessageQuote";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { SharedChatMessage, shouldMergeChatMessage } from "./SharedChatMessage";
+import { UnreadDivider } from "./UnreadDivider";
 import type { MentionUser } from "./MentionList";
 import { buttonClass, iconButtonClass } from "./ui";
 import { useAuthStore } from "../stores/auth";
 import { useActivityStore } from "../stores/activity";
 import { composerDraftKey } from "../stores/composer-drafts";
+import { useUnreadVisit } from "../stores/manual-unread";
 import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 import {
   clampThreadPanelWidth,
@@ -156,14 +158,21 @@ export function ThreadPanel({
   }, []);
   const unreadThreadIds = useActivityStore((state) => state.threads);
   const hasUnread = (unreadThreadIds ?? []).some((item) => item.rootMessageId === rootMessageId);
+  // Marked unread: New shows at that reply, and while the panel stays open
+  // the replies marked here (or a reply also in the marked channel) stay unread.
+  const unreadVisit = useUnreadVisit(useMemo(
+    () => ({ conversationId, threadId: null, rootMessageId }),
+    [conversationId, rootMessageId],
+  ));
   useEffect(() => {
-    if (!pageVisible || !hasUnread || thread.loading) return;
+    if (!pageVisible || !hasUnread || thread.loading || !unreadVisit.ready || unreadVisit.holdsAll) return;
     const ids = thread.replies
+      .filter((reply) => !unreadVisit.holds(reply))
       .map((reply) => reply.id)
       .filter((id) => !id.startsWith("optimistic:"));
     if (ids.length === 0) return;
     void markConversationRead(conversationId, ids).catch(() => {});
-  }, [conversationId, hasUnread, markConversationRead, pageVisible, replyKey, thread.loading, thread.replies]);
+  }, [conversationId, hasUnread, markConversationRead, pageVisible, replyKey, thread.loading, thread.replies, unreadVisit]);
 
   // -- Mentions: highlight mentions of the signed-in user, like the timeline.
   const { mentionNames, mentionsYou } = useMentionNames(mentions);
@@ -310,8 +319,9 @@ export function ThreadPanel({
             )}
             <div data-testid="thread-replies">
               {thread.replies.map((reply, index) => (
+                <Fragment key={reply.id}>
+                {unreadVisit.divider === reply.id && <UnreadDivider />}
                 <div
-                  key={reply.id}
                   className={
                     reply.id === highlightMessageId
                       ? "border-l-[3px] border-accent bg-accent/[0.12]"
@@ -320,7 +330,7 @@ export function ThreadPanel({
                 >
                   <SharedChatMessage
                     message={reply}
-                    merged={shouldMergeChatMessage(thread.replies[index - 1], reply)}
+                    merged={unreadVisit.divider !== reply.id && shouldMergeChatMessage(thread.replies[index - 1], reply)}
                     mentionsYou={mentionsYou(reply)}
                     onSetReaction={readOnly || reply.id.startsWith("optimistic:") ? undefined : thread.setReaction}
                     hideThreadActions
@@ -334,6 +344,7 @@ export function ThreadPanel({
                     {reply.content && <Markdown content={reply.content} message={reply} mentions={mentionNames} />}
                   </SharedChatMessage>
                 </div>
+                </Fragment>
               ))}
             </div>
           </>

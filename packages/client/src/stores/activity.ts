@@ -4,6 +4,7 @@ import type {
   ActivitySnapshot,
   ActivityThreadItem,
   ChatMessage,
+  UnreadAnchor,
 } from "@thechat/shared";
 import { api } from "../lib/api";
 import { authHeaders, edenErrorMessage } from "../lib/eden";
@@ -16,6 +17,13 @@ import { useHermesIndicatorsStore } from "./hermes-indicators";
 interface ActivityState extends ActivitySnapshot {
   /** Followed threads with unread replies (always present client-side). */
   threads: ActivityThreadItem[];
+  /** Where the user marked a conversation, task or reply thread unread (always present client-side). */
+  unreadAnchors: UnreadAnchor[];
+  /**
+   * The first load of this session finished (or failed). A view takes its
+   * New divider from the anchors only after that, before it reads anything.
+   */
+  loaded: boolean;
   loading: boolean;
   error: string | null;
   fetchActivity: () => Promise<void>;
@@ -40,8 +48,22 @@ let activityMutationRequestCounter = 0;
 let latestActivityMutationRequest = 0;
 let activityOperationCounter = 0;
 let latestActivityOperation = 0;
+/** Read requests under way; marking unread waits until they have landed. */
+const readsInFlight = new Set<Promise<unknown>>();
 
-function normalizeSnapshot(value: unknown): ActivitySnapshot & { threads: ActivityThreadItem[] } {
+function trackRead<T>(request: Promise<T>): Promise<T> {
+  readsInFlight.add(request);
+  const forget = () => { readsInFlight.delete(request); };
+  request.then(forget, forget);
+  return request;
+}
+
+/** Resolves once every read request already sent has finished, whatever its outcome. */
+export async function settleActivityReads() {
+  while (readsInFlight.size > 0) await Promise.allSettled([...readsInFlight]);
+}
+
+function normalizeSnapshot(value: unknown): ActivitySnapshot & { threads: ActivityThreadItem[]; unreadAnchors: UnreadAnchor[] } {
   if (!value || typeof value !== "object") {
     throw new Error("Failed to load activity");
   }
@@ -57,6 +79,7 @@ function normalizeSnapshot(value: unknown): ActivitySnapshot & { threads: Activi
     threads: Array.isArray(candidate.threads)
       ? (candidate.threads as ActivityThreadItem[])
       : [],
+    unreadAnchors: Array.isArray(candidate.unreadAnchors) ? candidate.unreadAnchors : [],
     totalUnreadMessages: candidate.totalUnreadMessages,
   };
 }
@@ -90,7 +113,9 @@ function syncConversationUnread(snapshot: ActivitySnapshot) {
 export const useActivityStore = create<ActivityState>((set, get) => ({
   items: [],
   threads: [],
+  unreadAnchors: [],
   totalUnreadMessages: 0,
+  loaded: false,
   loading: false,
   error: null,
 
@@ -139,7 +164,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
         requestGeneration === activityFetchGeneration &&
         isCurrent()
       ) {
-        set({ loading: false });
+        set({ loading: false, loaded: true });
       }
     }
   },
@@ -170,7 +195,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
         const body = ids
           ? { messageIds: ids.slice(offset, offset + 200), ...(threadId !== undefined ? { threadId } : {}) }
           : { all: true as const };
-        const response = await endpoint.post(body, authHeaders(token)).finally(() => {
+        const response = await trackRead(endpoint.post(body, authHeaders(token))).finally(() => {
           if (isCurrent()) activityMutationVersion += 1;
         });
         if (response.error) {
@@ -215,10 +240,10 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     activityMutationVersion += 1;
     set({ error: null });
 
-    const { data, error } = await api.activity["read-all"].post(
+    const { data, error } = await trackRead(api.activity["read-all"].post(
       {},
       authHeaders(token),
-    ).finally(() => {
+    )).finally(() => {
       if (isCurrent()) activityMutationVersion += 1;
     });
     if (error) {
@@ -251,9 +276,9 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     if (!isAuthenticated(token)) return;
     const isCurrent = activitySession(token);
     activityMutationVersion += 1;
-    const { data, error } = await api.activity
+    const { data, error } = await trackRead(api.activity
       .conversations({ conversationId })
-      .read.post({ all: true, rootMessageId }, authHeaders(token))
+      .read.post({ all: true, rootMessageId }, authHeaders(token)))
       .finally(() => {
         if (isCurrent()) activityMutationVersion += 1;
       });
@@ -283,7 +308,9 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     set({
       items: [],
       threads: [],
+      unreadAnchors: [],
       totalUnreadMessages: 0,
+      loaded: false,
       loading: false,
       error: null,
     });

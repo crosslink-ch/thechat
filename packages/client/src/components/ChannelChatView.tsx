@@ -31,6 +31,7 @@ import { useAuthStore } from "../stores/auth";
 import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 import { QuoteComposerProvider } from "./MessageQuote";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
+import { UnreadDivider } from "./UnreadDivider";
 
 const noop = () => {};
 const NO_PROGRESS: ActiveHermesInvocationProgress[] = [];
@@ -71,6 +72,8 @@ interface ChannelChatViewProps {
   unreadThreadRootIds?: ReadonlySet<string>;
   /** Shown instead of the composer when the conversation takes no messages. */
   readOnlyNotice?: ReactNode;
+  /** Show "New" before this message (where the user marked the conversation unread). */
+  unreadDividerId?: string | null;
 }
 
 export function ChannelChatView({
@@ -97,6 +100,7 @@ export function ChannelChatView({
   openThreadRootId = null,
   unreadThreadRootIds,
   readOnlyNotice,
+  unreadDividerId = null,
 }: ChannelChatViewProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const { isAtBottom, pauseAutoScroll, scrollToBottom, shouldFollowBottom } =
@@ -244,10 +248,12 @@ export function ChannelChatView({
                   requests={requestsBefore}
                   blocked={requestTimeline.blocked}
                 />
+                {msg.id === unreadDividerId && <UnreadDivider />}
                 <SharedChatMessage
                   message={msg}
                   merged={
                     !requestsBefore &&
+                    msg.id !== unreadDividerId &&
                     shouldMergeChatMessage(messages[index - 1], msg)
                   }
                   mentionsYou={mentionsYou(msg)}

@@ -42,6 +42,7 @@ import { useAuthStore } from "../stores/auth";
 import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
 import { QuoteComposerProvider } from "./MessageQuote";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
+import { UnreadDivider } from "./UnreadDivider";
 
 const DEFER_FORMATTING_MESSAGE_THRESHOLD = 40;
 const DEFER_FORMATTING_BATCH_SIZE = 4;
@@ -90,6 +91,8 @@ interface HermesDmChatViewProps {
   /** Open at this message (loading older history as needed) and highlight it. */
   jump?: MessageJumpRequest;
   onJumpDone?: (found: boolean) => void;
+  /** Show "New" before this message (where the user marked the task unread). */
+  unreadDividerId?: string | null;
 }
 
 export function HermesDmChatView({
@@ -121,6 +124,7 @@ export function HermesDmChatView({
   emptyState,
   jump,
   onJumpDone,
+  unreadDividerId = null,
 }: HermesDmChatViewProps) {
   // Workspace names shown as @mention pills; mentions of you are highlighted.
   const { mentionNames, mentionsYou } = useMentionNames(mentions);
@@ -452,10 +456,12 @@ export function HermesDmChatView({
                   requests={requestsBefore}
                   blocked={requestTimeline.blocked}
                 />
+                {msg.id === unreadDividerId && <UnreadDivider />}
                 <SharedChatMessage
                   message={msg}
                   merged={
                     !requestsBefore &&
+                    msg.id !== unreadDividerId &&
                     shouldMergeChatMessage(messages[index - 1], msg) &&
                     !hasInterveningHermesEvent(
                       messages[index - 1],

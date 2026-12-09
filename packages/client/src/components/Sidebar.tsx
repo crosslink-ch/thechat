@@ -12,6 +12,7 @@ import { useConversationsStore } from "../stores/conversations";
 import { useNotificationsStore } from "../stores/notifications";
 import { useActivityStore } from "../stores/activity";
 import { usePresenceStore } from "../stores/presence";
+import { useSearchDirectoryStore } from "../stores/search-directory";
 import { useOpenBotRequests } from "../stores/bot-requests";
 import { botAppearanceFor } from "../lib/bot-appearance";
 import { openAuthModal } from "./AuthModal";
@@ -152,6 +153,38 @@ export function Sidebar() {
       )
       .map((item) => item.latestMessage.senderId),
   );
+  // A DM is unread by its conversation too: after "Mark unread" its latest
+  // message can be the user's own.
+  const directory = useSearchDirectoryStore((s) => s.destinations);
+  const unreadDirectConversationIds = new Set(
+    activityItems
+      .filter(
+        (item) =>
+          item.conversationType === "direct" &&
+          item.workspaceId === activeWorkspace?.id,
+      )
+      .map((item) => item.conversationId),
+  );
+  const directConversationFor = (userId: string) =>
+    directConversationIdsByUserId[userId] ??
+    directory.find(
+      (destination) =>
+        destination.kind === "person" &&
+        destination.userId === userId &&
+        destination.workspaceId === activeWorkspace?.id,
+    )?.conversationId ??
+    null;
+  const ownLatestUnreadDm = activityItems.some(
+    (item) =>
+      item.conversationType === "direct" &&
+      item.workspaceId === activeWorkspace?.id &&
+      item.latestMessage.senderId === user?.id &&
+      !Object.values(directConversationIdsByUserId).includes(item.conversationId),
+  );
+  useEffect(() => {
+    // Which person such a DM is with: the directory knows every DM.
+    if (ownLatestUnreadDm) void useSearchDirectoryStore.getState().ensure();
+  }, [ownLatestUnreadDm]);
   const unreadWorkspaceIds = new Set(
     activityItems.map((item) => item.workspaceId),
   );
@@ -588,7 +621,11 @@ export function Sidebar() {
                 const renderMember = (m: WorkspaceMember) => {
                   const isActive =
                     activeDmConversationId === directConversationIdsByUserId[m.userId];
-                  const isUnread = unreadActivitySenderIds.has(m.userId);
+                  const directConversationId = directConversationFor(m.userId);
+                  const isUnread =
+                    unreadActivitySenderIds.has(m.userId) ||
+                    (directConversationId !== null &&
+                      unreadDirectConversationIds.has(directConversationId));
                   const isOnline =
                     m.user.type === "human" && onlineUserIds.has(m.userId);
                   const isWaiting =

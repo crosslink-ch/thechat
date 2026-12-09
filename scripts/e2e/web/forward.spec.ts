@@ -74,7 +74,7 @@ test('desktop: forward an image from a channel to a DM, live for the recipient, 
 
   // The More menu offers Forward; the dialog previews the message, no warning for a public channel.
   const menu = await openMoreMenu(page, row(page, source.id));
-  await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Quote message', 'Forward message', 'Delete message']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Copy link to message', 'Edit message', 'Quote message', 'Forward message', 'Mark unread', 'Delete message']);
   await menu.getByRole('menuitem', { name: 'Forward message' }).click();
   const dialog = forwardDialog(page);
   await expect(dialog).toBeVisible();
