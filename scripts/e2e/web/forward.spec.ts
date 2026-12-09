@@ -195,7 +195,10 @@ test('desktop: a forward in flight survives closing the dialog, and Try again af
   await expect(submit).toHaveText('Forwarding...');
   await expect(dialog.getByRole('radio', { name: 'Bob Web Test' })).toHaveAttribute('aria-checked', 'true');
   await expect(dialog.locator('[data-forward-comment]')).toHaveValue('Heads up');
-  await submit.click();
+  await expect(submit).toHaveAttribute('aria-disabled', 'true');
+  // Playwright waits for an aria-disabled button; a forced click is the press a person makes anyway.
+  await submit.click({ force: true });
+  await page.waitForTimeout(300);
   expect(keys).toHaveLength(1);
 
   // The answer is lost: the dialog says so and offers Try again with the same key.
