@@ -55,6 +55,8 @@ interface ForwardStore {
   /** The command the open dialog sent last (its result shows there, not as a toast). */
   shownKey: string | null;
   runs: Record<string, ForwardRun>;
+  /** The forward of a source message still being sent: reopening the dialog shows it, not a second Forward. */
+  sending: Record<string, ForwardCommand>;
   /** An uncertain forward per source message: forwarding it again resumes it with the same key. */
   unfinished: Record<string, ForwardCommand>;
 }
@@ -65,6 +67,7 @@ const initialState = (): ForwardStore => ({
   requestId: 0,
   shownKey: null,
   runs: {},
+  sending: {},
   unfinished: {},
 });
 
@@ -78,7 +81,12 @@ const UNCERTAIN_TEXT =
 
 /** Open the Forward dialog for a saved message. */
 export function requestMessageForward(message: ChatMessage) {
-  useForwardStore.setState((state) => ({ message, open: true, shownKey: null, requestId: state.requestId + 1 }));
+  useForwardStore.setState((state) => ({
+    message,
+    open: true,
+    shownKey: state.sending[message.id]?.key ?? null,
+    requestId: state.requestId + 1,
+  }));
 }
 
 function newKey() {
@@ -148,8 +156,14 @@ export async function startForward(command: ForwardCommand) {
       return { runs };
     });
   setRun({ state: "sending" });
+  useForwardStore.setState((state) => ({ sending: { ...state.sending, [command.sourceMessageId]: command } }));
   const outcome = await sendForward(command);
   if (generation !== sessionGeneration()) return;
+  useForwardStore.setState((state) => {
+    const sending = { ...state.sending };
+    delete sending[command.sourceMessageId];
+    return { sending };
+  });
   const store = useForwardStore.getState();
   const shown = store.open && store.shownKey === command.key;
   const unfinished = { ...store.unfinished };
@@ -267,12 +281,15 @@ function ForwardMessageDialog({ message, open, onClose }: { message: ChatMessage
   const recent = useRecentLocationsStore((state) => state.keys);
   const hoverDevice = useMediaQuery(MESSAGE_TOOLBAR_QUERY);
 
-  // A forward of this message that may not have arrived resumes with its key.
+  // A forward of this message still being sent shows its progress; one
+  // that may not have arrived resumes with its key.
+  const [inFlight] = useState(() => useForwardStore.getState().sending[message.id] ?? null);
   const [unfinished] = useState(() => useForwardStore.getState().unfinished[message.id] ?? null);
+  const resumed = inFlight ?? unfinished;
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<ForwardDestination | null>(unfinished?.destination ?? null);
-  const [comment, setComment] = useState(unfinished?.comment ?? "");
-  const [runKey, setRunKey] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ForwardDestination | null>(resumed?.destination ?? null);
+  const [comment, setComment] = useState(resumed?.comment ?? "");
+  const [runKey, setRunKey] = useState<string | null>(inFlight?.key ?? null);
   const run = useForwardStore((state) => (runKey ? state.runs[runKey] : undefined));
   const sending = run?.state === "sending";
   const searchRef = useRef<HTMLInputElement>(null);

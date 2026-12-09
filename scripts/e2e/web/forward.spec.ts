@@ -153,7 +153,7 @@ test('desktop: forward an image from a channel to a DM, live for the recipient, 
   await bobContext.close();
 });
 
-test('desktop: a forward whose answer was lost is finished by Try again, without a second message', async ({ page, request }, info) => {
+test('desktop: a forward in flight survives closing the dialog, and Try again after a lost answer posts it once', async ({ page, request }, info) => {
   test.skip(info.project.name !== 'chromium-desktop', 'Same client code on every width');
   test.setTimeout(120_000);
   const f = await seedWorkspace(request);
@@ -161,26 +161,47 @@ test('desktop: a forward whose answer was lost is finished by Try again, without
   await login(page, f.alice);
   await expect(page).toHaveURL(new RegExp(`/channel/${f.channel.id}`));
 
-  // The first request reaches the server, but its answer never arrives.
+  // The first request reaches the server, but its answer is held and then lost.
   const keys: string[] = [];
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
   await page.route(url => url.pathname.endsWith(`/${source.id}/forward`), async route => {
     keys.push(route.request().postDataJSON().clientMessageId);
     if (keys.length === 1) {
       await route.fetch();
+      await released;
       await route.abort('internetdisconnected');
       return;
     }
     await route.continue();
   });
 
-  await (await openMoreMenu(page, row(page, source.id))).getByRole('menuitem', { name: 'Forward message' }).click();
+  const openForward = async () =>
+    (await openMoreMenu(page, row(page, source.id))).getByRole('menuitem', { name: 'Forward message' }).click();
+  await openForward();
   const dialog = forwardDialog(page);
   await dialog.getByRole('radio', { name: 'Bob Web Test' }).click();
   await dialog.locator('[data-forward-comment]').fill('Heads up');
   await dialog.getByRole('button', { name: 'Forward', exact: true }).click();
+  const submit = dialog.locator('[data-forward-submit]');
+  await expect(submit).toHaveText('Forwarding...');
+  await expect(submit).toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog.locator('[data-forward-status]')).toContainText('Forwarding');
+
+  // Closing does not cancel it; opening Forward again shows the same send, which cannot be pressed again.
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await openForward();
+  await expect(submit).toHaveText('Forwarding...');
+  await expect(dialog.getByRole('radio', { name: 'Bob Web Test' })).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.locator('[data-forward-comment]')).toHaveValue('Heads up');
+  await submit.click();
+  expect(keys).toHaveLength(1);
+
+  // The answer is lost: the dialog says so and offers Try again with the same key.
+  release();
   await expect(dialog.getByRole('alert')).toContainText('may not have arrived');
   await expect.poll(async () => (await messagesIn(request, f.dm.id, f.a.accessToken)).filter(m => m.forwarded).length).toBe(1);
-
   await dialog.getByRole('button', { name: 'Try again' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-toast]')).toContainText('Forwarded to Bob Web Test');
