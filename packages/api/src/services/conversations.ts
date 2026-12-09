@@ -293,6 +293,7 @@ export async function listUserDms(workspaceId: string, userId: string) {
         editedAt: messages.editedAt,
         quoteSourceId: messages.quoteSourceId,
         quoteSelectionHash: messages.quoteSelectionHash,
+        forwarded: messages.forwarded,
         createdAt: messages.createdAt,
         senderName: users.name,
       })
@@ -326,6 +327,7 @@ export async function listUserDms(workspaceId: string, userId: string) {
             editedAt: lastMsg.editedAt?.toISOString() ?? null,
             attachments: lastMessageAttachments,
             quote: (await quotesForMessages([lastMsg])).get(lastMsg.id) ?? null,
+            forwarded: lastMsg.forwarded,
             createdAt: lastMsg.createdAt.toISOString(),
           }
         : null,

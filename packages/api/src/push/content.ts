@@ -161,6 +161,7 @@ async function loadMessageContext(messageId: string) {
     .select({
       id: messages.id,
       content: messages.content,
+      forwarded: sql<boolean>`${messages.forwarded} is not null`,
       originalMentionIds: messages.originalMentionIds,
       contentFormat: messages.contentFormat,
       parts: messages.parts,
@@ -419,7 +420,7 @@ async function buildMessagePayload(
         : inReplyThread
           ? `${context.senderName} in a thread`
           : context.senderName;
-  const preview = previewText(context.content) || "Sent an attachment";
+  const preview = previewText(context.content) || (context.forwarded ? "Forwarded a message" : "Sent an attachment");
   const hidden =
     kind === "mention"
       ? "Mentioned you"

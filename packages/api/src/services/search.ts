@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   channelSearchNames,
@@ -292,6 +292,7 @@ export async function searchMessages(
           parentMessageId: messages.parentMessageId,
           senderId: messages.senderId,
           content: messages.content,
+          forwarded: messages.forwarded,
           createdAt: messages.createdAt,
           editedAt: messages.editedAt,
           quoteSourceId: messages.quoteSourceId,
@@ -308,7 +309,13 @@ export async function searchMessages(
           and(
             inArray(messages.conversationId, [...accessible.keys()]),
             eq(messages.interim, false),
-            ...terms.map((term) => ilike(messages.content, likePattern(term))),
+            ...terms.map((term) => {
+              const pattern = likePattern(term);
+              return or(
+                ilike(messages.content, pattern),
+                and(isNotNull(messages.forwarded), ilike(sql`(${messages.forwarded} ->> 'text')`, pattern)),
+              );
+            }),
             options.threadId ? eq(messages.threadId, options.threadId) : undefined,
             options.senderId ? eq(messages.senderId, options.senderId) : undefined,
             after ? gte(messages.createdAt, after) : undefined,
@@ -342,7 +349,8 @@ export async function searchMessages(
           senderType: row.senderType,
           editedAt: row.editedAt?.toISOString() ?? null,
           quote: quotes.get(row.id) ?? null,
-          snippet: messageSnippet(row.content, terms),
+          forwarded: row.forwarded,
+          snippet: messageSnippet(row.forwarded ? `${row.content}\n${row.forwarded.text}` : row.content, terms),
           createdAt: row.createdAt.toISOString(),
         };
       });

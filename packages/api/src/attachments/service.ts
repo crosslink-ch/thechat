@@ -609,8 +609,11 @@ async function requireParticipant(conversationId: string, userId: string) {
   await requireConversationParticipant(conversationId, userId);
 }
 
-async function requireAttachmentActor(userId: string) {
-  const [actor] = await db
+export async function requireAttachmentActor(
+  userId: string,
+  executor: AttachmentQueryExecutor = db,
+) {
+  const [actor] = await executor
     .select({
       type: users.type,
       attachmentAccess: bots.attachmentAccess,

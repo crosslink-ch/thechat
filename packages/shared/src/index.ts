@@ -260,6 +260,20 @@ export interface MessageQuote {
   sourceEditedAt: string | null;
 }
 
+/** Captured when forwarded, not resolved against the live source. The IDs
+ * locate the original but do not grant access. Files are destination attachments. */
+export interface MessageForward {
+  messageId: string;
+  conversationId: string;
+  sourceKind: "public_channel" | "private_channel" | "dm";
+  /** Public channel name only; never disclose a private channel or DM name. */
+  conversationName: string | null;
+  senderId: string;
+  senderName: string;
+  createdAt: string;
+  text: string;
+}
+
 export interface BotMessageQuote {
   messageId: string;
   text: string;
@@ -276,6 +290,7 @@ export function normalizeQuoteText(text: string): string {
 
 export interface ChatMessage {
   quote?: MessageQuote | null;
+  forwarded?: MessageForward | null;
   id: string;
   conversationId: string;
   threadId: string | null;
@@ -388,6 +403,7 @@ export interface MessageSearchHit {
   /** Plain-text excerpt around the first match. */
   snippet: string;
   quote?: MessageQuote | null;
+  forwarded?: MessageForward | null;
   editedAt?: string | null;
   createdAt: string;
 }
@@ -539,6 +555,7 @@ export interface ConversationDetail {
 
 export interface ActivityLatestMessage {
   quote?: MessageQuote | null;
+  forwarded?: MessageForward | null;
   editedAt?: string | null;
   id: string;
   threadId: string | null;
@@ -572,6 +589,7 @@ export interface ActivityThreadItem {
   rootMessageId: string;
   root: {
     quote?: MessageQuote | null;
+    forwarded?: MessageForward | null;
     editedAt?: string | null;
     senderId: string;
     senderName: string;

@@ -211,6 +211,13 @@
       "when": 1796768322312,
       "tag": "0029_message_quotes",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796772849408,
+      "tag": "0030_message_forwards",
+      "breakpoints": true
     }
   ]
 }

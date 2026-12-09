@@ -16,7 +16,7 @@ import {
   type ReadableSpan,
   SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace-base";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { authRoutes } from "../auth";
 import { botRoutes } from "../bots";
 import { hermesPlatformRoutes } from "../hermes-platform";
@@ -34,6 +34,7 @@ import {
 import { inviteRoutes } from "../invites";
 import { messageRoutes } from "../messages";
 import { setTracerForTests } from "../observability";
+import { attachReadyAttachments } from "../services/messages";
 import {
   closeRealtimeBusForTests,
   LocalRealtimeBus,
@@ -51,6 +52,13 @@ import {
   validateAndPromoteAttachment,
 } from "./handler";
 import { ATTACHMENT_VALIDATION_REQUESTED } from "./events";
+import {
+  cleanupForwardAttachmentCopies,
+  forwardAttachmentIdsForSend,
+  stageForwardAttachments,
+  waitForForwardAttachmentCopies,
+  type ForwardAttachmentCopy,
+} from "./forward";
 import { createS3ObjectStoreFromEnv } from "./s3-object-store";
 import {
   reserveAttachment,
@@ -174,7 +182,7 @@ async function register(name: string) {
 
 async function workspaceWithMembers(
   owner: Awaited<ReturnType<typeof register>>,
-  member?: Awaited<ReturnType<typeof register>>,
+  ...members: Awaited<ReturnType<typeof register>>[]
 ) {
   const created = await request(
     "POST",
@@ -184,7 +192,7 @@ async function workspaceWithMembers(
   );
   expect(created.status).toBe(200);
   createdWorkspaceIds.push(created.body.id);
-  if (member) {
+  for (const member of members) {
     const invitation = await request(
       "POST",
       "/invites/create",
@@ -217,46 +225,65 @@ async function workspaceWithMembers(
   };
 }
 
+async function waitForStatus(id: string, expected: "ready" | "deleted") {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const [row] = await db.select().from(attachments).where(eq(attachments.id, id));
+    if (row?.status === expected) return row;
+    if (Date.now() >= deadline) {
+      throw new Error(`Attachment ${id}: expected ${expected}, got ${row?.status}`);
+    }
+    await Bun.sleep(100);
+  }
+}
+
+async function uploadRealFile(conversationId: string, token: string, fileName: string, mediaType: string, bytes: Buffer) {
+  const reservation = await request("POST", "/attachments", {
+    conversationId, fileName, mediaType, sizeBytes: bytes.length,
+    checksumSha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+  }, token);
+  expect(reservation.status).toBe(200);
+  const { attachment, upload } = reservation.body;
+  expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: new Uint8Array(bytes) })).status).toBe(200);
+  expect((await request("POST", `/attachments/${attachment.id}/complete`, {}, token)).status).toBe(200);
+  const row = await waitForStatus(attachment.id, "ready");
+  const { cleanKey, cleanVersionId, quarantineVersionId } = row;
+  if (!cleanKey || !cleanVersionId || !quarantineVersionId) {
+    throw new Error("Ready attachment is missing pinned versions");
+  }
+  return { ...row, cleanKey, cleanVersionId, quarantineVersionId };
+}
+
+async function cleanRemainingVersions(s3: ObjectStore, conversationIds: string[]) {
+  const remaining = await db.select().from(attachments).where(inArray(attachments.conversationId, conversationIds));
+  for (const row of remaining) {
+    if (row.cleanKey && row.cleanVersionId) await s3.deleteObject({ key: row.cleanKey, versionId: row.cleanVersionId });
+    if (row.quarantineVersionId) await s3.deleteObject({ key: row.quarantineKey, versionId: row.quarantineVersionId });
+  }
+}
+
+// Source the running scripts/e2e/web/stack.sh environment for these cases:
+// its worker consumes real pg-boss jobs against its versioned S3 bucket.
+const storageTest = test.skipIf(process.env.THECHAT_E2E_RUN_ID !== "web-e2e");
+function localStackStore() {
+  expect(process.env.ATTACHMENT_S3_ENDPOINT).toBe("http://127.0.0.1:19000");
+  expect(process.env.ATTACHMENT_S3_PUBLIC_ENDPOINT || "").toBe("");
+  return createS3ObjectStoreFromEnv();
+}
+
 describe("attachment lifecycle", () => {
-  // Source the running scripts/e2e/web/stack.sh environment for this case:
-  // its worker consumes the real pg-boss jobs against its versioned S3 bucket.
-  test.skipIf(process.env.THECHAT_E2E_RUN_ID !== "web-e2e")(
+  storageTest(
     "message deletion removes root and reply file versions from storage",
     async () => {
-      expect(process.env.ATTACHMENT_S3_ENDPOINT).toBe("http://127.0.0.1:19000");
-      expect(process.env.ATTACHMENT_S3_PUBLIC_ENDPOINT || "").toBe("");
-      const s3 = createS3ObjectStoreFromEnv();
+      const s3 = localStackStore();
       const author = await register("File deletion author");
       const member = await register("File deletion replier");
       const { conversationId } = await workspaceWithMembers(author, member);
       const messagePath = `/messages/${conversationId}`;
 
-      async function waitForStatus(id: string, expected: "ready" | "deleted") {
-        const deadline = Date.now() + 15_000;
-        for (;;) {
-          const [row] = await db.select().from(attachments).where(eq(attachments.id, id));
-          if (row?.status === expected) return row;
-          if (Date.now() >= deadline) {
-            throw new Error(`Attachment ${id}: expected ${expected}, got ${row?.status}`);
-          }
-          await Bun.sleep(100);
-        }
-      }
-
       async function attach(fileName: string, token: string, parentMessageId?: string, alsoSendToConversation = false) {
         const bytes = Buffer.from(`Contents of ${fileName}`);
-        const reservation = await request("POST", "/attachments", {
-          conversationId, fileName, mediaType: "text/plain", sizeBytes: bytes.length,
-          checksumSha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-        }, token);
-        expect(reservation.status).toBe(200);
-        const { attachment, upload } = reservation.body;
-        expect((await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes })).status).toBe(200);
-        expect((await request("POST", `/attachments/${attachment.id}/complete`, {}, token)).status).toBe(200);
-        const row = await waitForStatus(attachment.id, "ready");
-        if (!row.cleanKey || !row.cleanVersionId || !row.quarantineVersionId) {
-          throw new Error("Ready attachment is missing pinned versions");
-        }
+        const row = await uploadRealFile(conversationId, token, fileName, "text/plain", bytes);
         const versions = [
           { key: row.cleanKey, versionId: row.cleanVersionId },
           { key: row.quarantineKey, versionId: row.quarantineVersionId },
@@ -306,11 +333,265 @@ describe("attachment lifecycle", () => {
         }
       } finally {
         setAttachmentObjectStoreForTests(store);
-        const remaining = await db.select().from(attachments).where(eq(attachments.conversationId, conversationId));
-        for (const row of remaining) {
-          if (row.cleanKey && row.cleanVersionId) await s3.deleteObject({ key: row.cleanKey, versionId: row.cleanVersionId });
-          if (row.quarantineVersionId) await s3.deleteObject({ key: row.quarantineKey, versionId: row.quarantineVersionId });
+        await cleanRemainingVersions(s3, [conversationId]);
+      }
+    },
+    90_000,
+  );
+
+  storageTest(
+    "forwarded attachments survive source deletion in versioned storage",
+    async () => {
+      const s3 = localStackStore();
+      const author = await register("File author");
+      const sender = await register("Forward sender");
+      const recipient = await register("DM recipient");
+      const { workspaceId } = await workspaceWithMembers(author, sender, recipient);
+      const channel = await request("POST", "/conversations/channel", {
+        workspaceId, name: "original-files", isPrivate: true, memberIds: [sender.user.id],
+      }, author.token);
+      expect(channel.status).toBe(200);
+      const dm = await request("POST", "/conversations/dm", { workspaceId, otherUserId: recipient.user.id }, sender.token);
+      expect(dm.status).toBe(200);
+      const sourceId: string = channel.body.id;
+      const destinationId: string = dm.body.id;
+      createdConversationIds.push(sourceId, destinationId);
+
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPoSF8FAAMUAZp/utD6AAAAAElFTkSuQmCC", "base64");
+      const text = Buffer.from("Forward this exact version.\n");
+      let newerVersion: { key: string; versionId: string } | undefined;
+      setAttachmentObjectStoreForTests(s3);
+      try {
+        const photo = await uploadRealFile(sourceId, author.token, "photo.png", "application/octet-stream", png);
+        const note = await uploadRealFile(sourceId, author.token, "note.txt", "text/plain", text);
+        const originals = [note, photo]; // Bind in a different order than the uploads.
+        const sent = await request("POST", `/messages/${sourceId}`, {
+          content: "Source files", attachmentIds: originals.map(row => row.id),
+        }, author.token);
+        expect(sent.status).toBe(200);
+        expect((await request("GET", `/attachments/${photo.id}/download`, undefined, recipient.token)).status).toBe(403);
+
+        // The latest bytes at photo.cleanKey are now text. Only a pinned copy
+        // can produce the original PNG; a copy of the latest version cannot.
+        const newer = await s3.copyObject({ sourceKey: note.quarantineKey, sourceVersionId: note.quarantineVersionId,
+          destinationKey: photo.cleanKey, mediaType: "application/octet-stream" });
+        if (!newer.versionId) throw new Error("Expected a new version on the source key");
+        newerVersion = { key: photo.cleanKey, versionId: newer.versionId };
+        expect(newer.versionId).not.toBe(photo.cleanVersionId);
+
+        // Old messages outlive quarantine's one-day bucket lifecycle.
+        for (const original of originals) {
+          await s3.deleteObject({ key: original.quarantineKey, versionId: original.quarantineVersionId });
         }
+        const sourcePath = `/messages/${sourceId}/${sent.body.id}`;
+        const command = { destinationConversationId: destinationId, comment: "For you", clientMessageId: crypto.randomUUID() };
+        const forward = await request("POST", `${sourcePath}/forward`, command, sender.token);
+        expect(forward.status).toBe(200);
+        expect((await request("DELETE", sourcePath, undefined, author.token)).status).toBe(200);
+        expect(forward.body).toMatchObject({
+          senderId: sender.user.id, conversationId: destinationId,
+          forwarded: { messageId: sent.body.id, conversationId: sourceId },
+        });
+        expect(forward.body.attachments).toHaveLength(2);
+        const copies = await db.select({ row: attachments }).from(messageAttachments)
+          .innerJoin(attachments, eq(attachments.id, messageAttachments.attachmentId))
+          .where(eq(messageAttachments.messageId, forward.body.id)).orderBy(messageAttachments.position);
+        expect(copies).toHaveLength(2);
+        for (const [i, { row }] of copies.entries()) {
+          const original = originals[i];
+          expect(row).toMatchObject({
+            conversationId: destinationId, uploaderId: sender.user.id, status: "attached",
+            verifiedChecksumSha256: original.verifiedChecksumSha256,
+          });
+          expect(row.id).not.toBe(original.id);
+          expect(row.cleanKey).not.toBe(original.cleanKey);
+          expect(row.quarantineKey).not.toBe(original.quarantineKey);
+          for (const [key, versionId] of [[row.cleanKey, row.cleanVersionId], [row.quarantineKey, row.quarantineVersionId]]) {
+            if (!key || !versionId || versionId === "null") throw new Error("Missing destination object version");
+            expect(await s3.headObject({ key, versionId })).toMatchObject({
+              versionId, sizeBytes: original.verifiedSizeBytes,
+              checksumSha256Base64: Buffer.from(original.verifiedChecksumSha256!, "hex").toString("base64"),
+            });
+          }
+          expect(forward.body.attachments[i]).toMatchObject({
+            id: row.id, contentPath: `/attachments/${row.id}/content`, fileName: original.fileName,
+            mediaType: original.verifiedMediaType, sizeBytes: original.verifiedSizeBytes,
+            width: original.width, height: original.height,
+          });
+        }
+        expect(forward.body.attachments[1]).toMatchObject({ kind: "image", width: 1, height: 1 });
+        for (const original of originals) {
+          await waitForStatus(original.id, "deleted");
+          expect(await s3.headObject({ key: original.cleanKey, versionId: original.cleanVersionId })).toBeNull();
+          expect(await s3.headObject({ key: original.quarantineKey, versionId: original.quarantineVersionId })).toBeNull();
+        }
+        for (const [i, { row }] of copies.entries()) {
+          const download = await request("GET", `/attachments/${row.id}/download`, undefined, recipient.token);
+          expect(download.status).toBe(200);
+          const response = await fetch(download.body.url);
+          expect(response.status).toBe(200);
+          expect(Buffer.from(await response.arrayBuffer())).toEqual([text, png][i]);
+        }
+        // Replaying the same command after source deletion must not read or stage again.
+        const replay = await request("POST", `${sourcePath}/forward`, command, sender.token);
+        expect(replay.status).toBe(200);
+        expect(replay.body.id).toBe(forward.body.id);
+        expect(replay.body.attachments).toEqual(forward.body.attachments);
+        expect(await db.select({ id: attachments.id }).from(attachments)
+          .where(eq(attachments.conversationId, destinationId))).toHaveLength(copies.length);
+        expect((await request("DELETE", `/messages/${destinationId}/${forward.body.id}`, undefined, sender.token)).status).toBe(200);
+        for (const { row } of copies) {
+          await waitForStatus(row.id, "deleted");
+          expect(await s3.headObject({ key: row.cleanKey!, versionId: row.cleanVersionId! })).toBeNull();
+          expect(await s3.headObject({ key: row.quarantineKey, versionId: row.quarantineVersionId! })).toBeNull();
+        }
+        expect((await s3.headObject(newerVersion))?.versionId).toBe(newerVersion.versionId);
+      } finally {
+        setAttachmentObjectStoreForTests(store);
+        if (newerVersion) await s3.deleteObject(newerVersion);
+        await cleanRemainingVersions(s3, [sourceId, destinationId]);
+      }
+    },
+    90_000,
+  );
+
+  storageTest(
+    "forwarded attachments staged before a failed pinned read are removed by exact version",
+    async () => {
+      const s3 = localStackStore();
+      const sender = await register("Rollback sender");
+      const { conversationId } = await workspaceWithMembers(sender);
+      const copies: ForwardAttachmentCopy[] = [];
+      setAttachmentObjectStoreForTests(s3);
+      try {
+        const source = await uploadRealFile(conversationId, sender.token, "rollback.txt", "text/plain", Buffer.from("keep the source"));
+        const missing = await uploadRealFile(conversationId, sender.token, "missing.txt", "text/plain", Buffer.from("missing pinned bytes"));
+        const sent = await request("POST", `/messages/${conversationId}`, { content: "", attachmentIds: [source.id, missing.id] }, sender.token);
+        expect(sent.status).toBe(200);
+        await s3.deleteObject({ key: missing.cleanKey, versionId: missing.cleanVersionId });
+        await expect(db.transaction(tx => stageForwardAttachments(tx, {
+          sourceMessageId: sent.body.id, conversationId, senderId: sender.user.id,
+        }, copies))).rejects.toThrow("Could not stage every attachment");
+        expect(copies).toHaveLength(1);
+        const [{ draft: copy }] = copies;
+        const orphan = { key: copy.quarantineKey, versionId: copy.quarantineVersionId };
+        expect((await s3.headObject(orphan))?.versionId).toBe(orphan.versionId);
+        expect(await db.select({ id: attachments.id }).from(attachments).where(eq(attachments.id, copy.id))).toHaveLength(0);
+        await cleanupForwardAttachmentCopies(copies);
+        await waitForStatus(copy.id, "deleted");
+        expect(await s3.headObject(orphan)).toBeNull();
+        expect((await s3.headObject({ key: source.cleanKey, versionId: source.cleanVersionId }))?.versionId).toBe(source.cleanVersionId);
+      } finally {
+        setAttachmentObjectStoreForTests(store);
+        for (const { draft } of copies) await s3.deleteObject({ key: draft.quarantineKey, versionId: draft.quarantineVersionId });
+        await cleanRemainingVersions(s3, [conversationId]);
+      }
+    },
+    90_000,
+  );
+
+  storageTest(
+    "forwarded attachments promoted before a send rollback are deleted by exact version",
+    async () => {
+      const s3 = localStackStore();
+      const sender = await register("Forward bind rollback");
+      const { conversationId } = await workspaceWithMembers(sender);
+      const copies: ForwardAttachmentCopy[] = [];
+      setAttachmentObjectStoreForTests(s3);
+      try {
+        const source = await uploadRealFile(conversationId, sender.token, "survivor.txt", "text/plain", Buffer.from("keep the original"));
+        const sent = await request("POST", `/messages/${conversationId}`, { content: "", attachmentIds: [source.id] }, sender.token);
+        expect(sent.status).toBe(200);
+        const senderId = sender.user.id, sourceMessageId: string = sent.body.id;
+        await db.transaction(tx => stageForwardAttachments(tx, { sourceMessageId, conversationId, senderId }, copies));
+        await waitForForwardAttachmentCopies(copies);
+        const copy = await waitForStatus(copies[0].draft.id, "ready");
+        const versions = [
+          { key: copy.quarantineKey, versionId: copy.quarantineVersionId! },
+          { key: copy.cleanKey!, versionId: copy.cleanVersionId! },
+        ];
+        for (const version of versions) expect((await s3.headObject(version))?.versionId).toBe(version.versionId);
+
+        const messageId = crypto.randomUUID();
+        await expect(db.transaction(async tx => {
+          await tx.insert(messages).values({ id: messageId, conversationId, senderId, content: "" });
+          const attachmentIds = await forwardAttachmentIdsForSend(tx, sourceMessageId, senderId, copies);
+          await attachReadyAttachments(tx, { messageId, attachmentIds, conversationId, uploaderId: senderId });
+          throw new Error("Abort after binding");
+        })).rejects.toThrow("Abort after binding");
+        await cleanupForwardAttachmentCopies(copies);
+        await waitForStatus(copy.id, "deleted");
+        expect(await db.select().from(messages).where(eq(messages.id, messageId))).toEqual([]);
+        expect(await db.select().from(messageAttachments).where(eq(messageAttachments.attachmentId, copy.id))).toEqual([]);
+        for (const version of versions) expect(await s3.headObject(version)).toBeNull();
+        expect((await s3.headObject({ key: source.cleanKey, versionId: source.cleanVersionId }))?.versionId).toBe(source.cleanVersionId);
+      } finally {
+        setAttachmentObjectStoreForTests(store);
+        await cleanRemainingVersions(s3, [conversationId]);
+      }
+    },
+    90_000,
+  );
+
+  storageTest(
+    "forwarded attachments rejected by the worker fail the whole send and can be retried",
+    async () => {
+      const s3 = localStackStore();
+      const sender = await register("Forward validation failure");
+      const { workspaceId, conversationId } = await workspaceWithMembers(sender);
+      const destination = await request("POST", "/conversations/channel", {
+        workspaceId, name: "validation-destination",
+      }, sender.token);
+      expect(destination.status).toBe(200);
+      const destinationId: string = destination.body.id;
+      createdConversationIds.push(destinationId);
+      const name = `reject_${crypto.randomUUID().replaceAll("-", "")}.txt`;
+      const fixture = sql.identifier(name);
+      setAttachmentObjectStoreForTests(s3);
+      try {
+        const good = await uploadRealFile(conversationId, sender.token, "good.txt", "text/plain", Buffer.from("keep both files"));
+        const bad = await uploadRealFile(conversationId, sender.token, name, "text/plain", Buffer.from("reject the staged draft"));
+        const sent = await request("POST", `/messages/${conversationId}`, {
+          content: "Forward both or neither", attachmentIds: [good.id, bad.id],
+        }, sender.token);
+        expect(sent.status).toBe(200);
+        const path = `/messages/${conversationId}/${sent.body.id}/forward`;
+        const command = { destinationConversationId: destinationId, clientMessageId: crypto.randomUUID() };
+
+        // Fault only this file's staging INSERT, after the API read and PUT
+        // the correct bytes. The real worker must catch the checksum mismatch.
+        await db.execute(sql`create function ${fixture}() returns trigger language plpgsql as $$
+          begin
+            if new.file_name = TG_NAME then new.declared_checksum_sha256 := repeat('0',64); end if;
+            return new;
+          end; $$`);
+        await db.execute(sql`create trigger ${fixture} before insert on attachments for each row
+          when (new.status = 'processing') execute function ${fixture}()`);
+        const rejected = await request("POST", path, command, sender.token);
+        expect(rejected.status).toBe(409);
+        expect(rejected.body.error).toContain("could not be validated");
+        const drafts = await db.select().from(attachments).where(eq(attachments.conversationId, destinationId));
+        expect(drafts).toHaveLength(2);
+        expect(drafts.find(row => row.fileName === name)).toMatchObject({
+          status: "rejected", failureReason: "stored_object_mismatch", cleanVersionId: null, quarantineVersionId: null,
+        });
+        const other = drafts.find(row => row.fileName === "good.txt")!;
+        await waitForStatus(other.id, "deleted");
+        expect(await db.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, destinationId))).toEqual([]);
+        expect(await db.select().from(messageAttachments).where(inArray(messageAttachments.attachmentId, drafts.map(d => d.id)))).toEqual([]);
+        expect(await db.select({ id: eventOutbox.id }).from(eventOutbox).where(and(
+          eq(eventOutbox.partitionKey, destinationId), eq(eventOutbox.eventType, "chat.message.sent"),
+        ))).toEqual([]);
+        // Retry the same command after repairing the cause, not a new message key.
+        await db.execute(sql`drop trigger ${fixture} on attachments`);
+        const retried = await request("POST", path, command, sender.token);
+        expect(retried.status).toBe(200);
+        expect(retried.body.attachments.map((file: { fileName: string }) => file.fileName)).toEqual(["good.txt", name]);
+      } finally {
+        setAttachmentObjectStoreForTests(store);
+        await db.execute(sql`drop trigger if exists ${fixture} on attachments`);
+        await db.execute(sql`drop function if exists ${fixture}()`);
+        await cleanRemainingVersions(s3, [conversationId, destinationId]);
       }
     },
     90_000,
@@ -1327,6 +1608,18 @@ describe("attachment lifecycle", () => {
         )
       ).status,
     ).toBe(200);
+    const destination = await request("POST", "/conversations/channel", {
+      workspaceId, name: "file-forwards",
+    }, owner.token);
+    expect(destination.status).toBe(200);
+    createdConversationIds.push(destination.body.id);
+    const beforeCopy = store.copyCalls.length;
+    const refusedForward = await request("POST", `/messages/${conversationId}/${firstMessage.body.messageId}/forward`, {
+      destinationConversationId: destination.body.id, clientMessageId: crypto.randomUUID(),
+    }, botToken);
+    expect(refusedForward.status).toBe(403);
+    expect(store.copyCalls.length).toBe(beforeCopy);
+
     const botHistory = await request(
       "GET",
       `/messages/${conversationId}`,

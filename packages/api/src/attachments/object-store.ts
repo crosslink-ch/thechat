@@ -24,6 +24,8 @@ export interface ObjectStore {
     sizeBytes: number;
     checksumSha256Base64: string;
     expiresInSeconds: number;
+    /** API-side PUTs must use the internal endpoint, not the browser origin. */
+    serverSide?: boolean;
   }): Promise<PresignedRequest>;
   headObject(input: {
     key: string;

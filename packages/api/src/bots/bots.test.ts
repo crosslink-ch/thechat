@@ -1,6 +1,6 @@
 import { describe, test, expect, afterAll, beforeAll } from "bun:test";
 import { Elysia } from "elysia";
-import { defaultBotAppearance } from "@thechat/shared";
+import { defaultBotAppearance, projectPartsContent, type StoredChatPart } from "@thechat/shared";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { queueJobs as eventOutbox } from '../async/job-schema';
@@ -4497,6 +4497,99 @@ describe("Bots: quote delivery", () => {
       sourceDeleted();
       webhook.stop();
     }
+  });
+});
+
+describe("Bots: forward delivery", () => {
+  // The destination bots are not participants in the source channel. Only the
+  // selected message is copied, not the private message that it quotes.
+  async function privateSource(workspaceId: string, forwarderToken: string, text: string) {
+    const author = await registerUser("ForwardAuthor");
+    await db.insert(workspaceMembers).values({ workspaceId, userId: author.user.id, role: "member" });
+    const channel = await req("POST", "/conversations/channel", {
+      workspaceId, name: "private-source", isPrivate: true, memberIds: [author.user.id],
+    }, forwarderToken);
+    expect(channel.status).toBe(200);
+    const path = `/messages/${channel.body.id}`;
+    const privateText = `Not being forwarded: ${crypto.randomUUID()}`;
+    const quoted = await req("POST", path, { content: privateText }, author.token);
+    expect(quoted.status).toBe(200);
+    const source = await req("POST", path, { content: text, quote: { messageId: quoted.body.id } }, author.token);
+    expect(source.status).toBe(200);
+    return { path: `${path}/${source.body.id}`, author, privateText };
+  }
+
+  async function forward(sourcePath: string, destinationConversationId: string, token: string, comment?: string) {
+    const sent = await req("POST", `${sourcePath}/forward`, {
+      destinationConversationId, comment, clientMessageId: crypto.randomUUID(),
+    }, token);
+    expect(sent.status).toBe(200);
+    return sent.body.id as string;
+  }
+
+  test("ordinary webhook gets the destination comment and the saved text, not the source quote or its mention targets", async () => {
+    await closeBotRuntimeForTests();
+    const webhook = startWebhookServer();
+    try {
+      const human = await registerUser("ForwardWebhookOwner");
+      const { workspaceId, channelId } = await createWorkspaceWithGeneralChannel(human.token, "Forward webhook");
+      const bot = await createBot(human.token, "ForwardWebhook", webhook.url);
+      const other = await createBot(human.token, "SourceOnlyBot", webhook.url);
+      await addBotToWorkspace(bot.body.id, workspaceId, human.token);
+      await addBotToWorkspace(other.body.id, workspaceId, human.token);
+      const text = "Notes for @SourceOnlyBot:\n  keep the indentation.";
+      const source = await privateSource(workspaceId, human.token, text);
+      const comment = "@ForwardWebhook review this";
+      const messageId = await forward(source.path, channelId, human.token, comment);
+      const [job] = await db.select({ targetBotIds: sql<string[]>`${eventOutbox.event}->'payload'->'targetBotIds'` }).from(eventOutbox)
+        .where(and(eq(eventOutbox.aggregateId, messageId), eq(eventOutbox.eventType, "chat.message.sent")));
+      expect(job?.targetBotIds).toEqual([bot.body.id]);
+
+      // A destination edit can replace the comment with parts-v1 before delivery.
+      const parts = [{ type: "reference", refType: "user", refId: bot.body.userId }, { type: "text", text: " review this" }] as const;
+      const edit = await req("PATCH", `/messages/${channelId}/${messageId}`, { contentFormat: "parts-v1", parts }, human.token);
+      expect(edit.status).toBe(200);
+      expect((await req("DELETE", source.path, undefined, source.author.token)).status).toBe(200);
+      await startBotWorkerForTest();
+      const delivery = await waitForResult(async () => webhook.requests.find(r => r.payload.message?.id === messageId), "ordinary forward");
+      const block = `\n\nForwarded from ${source.author.user.name}:\n${text}`;
+      expect(delivery.payload.message).toMatchObject({
+        conversationId: channelId, senderId: human.user.id, content: comment + block, quote: null, contentFormat: "parts-v1",
+      });
+      const deliveredParts: StoredChatPart[] = delivery.payload.message.parts;
+      expect(projectPartsContent(deliveredParts)).toBe(comment + block);
+      expect(deliveredParts.filter(part => part.type === "reference")).toEqual([
+        { ...parts[0], label: bot.body.name, targetType: "bot" },
+      ]);
+      expect(delivery.body).not.toContain(source.privateText);
+    } finally { webhook.stop(); }
+  });
+
+  test("Hermes polling and webhook delivery preserve the forwarded text without stripping mentions inside it", async () => {
+    const { workspaceId, conversationId, human, botRes } = await createHermesInteractionFixture("Forward");
+    const text = `Pass this on to @${botRes.body.name}:\n  the original wording matters.`;
+    const source = await privateSource(workspaceId, human.token, text);
+    const block = `Forwarded from ${source.author.user.name}:\n${text}`;
+    const polledId = await forward(source.path, conversationId, human.token);
+    await waitForResult(async () => (await invocationsForMessage(polledId))[0], "queued commentless forward");
+    const poll = await req("GET", "/hermes-platform/events?limit=1", undefined, botRes.body.apiKey);
+    expect(poll.status).toBe(200);
+    expect(poll.body.events).toHaveLength(1);
+    expect(poll.body.events[0]).toMatchObject({ messageId: polledId, text: block, conversation: { id: conversationId } });
+    expect(poll.body.events[0]).not.toHaveProperty("quote");
+    expect(JSON.stringify(poll.body)).not.toContain(source.privateText);
+
+    const webhook = startWebhookServer();
+    try {
+      expect((await req("POST", "/bots/me/webhook", { url: webhook.url }, botRes.body.apiKey)).status).toBe(200);
+      await startBotWorkerForTest();
+      const sentId = await forward(source.path, conversationId, human.token, `@${botRes.body.name} summarize this`);
+      const delivery = await waitForResult(async () => webhook.requests.find(r => r.payload.event?.messageId === sentId), "Hermes forward");
+      expect(delivery.payload.type).toBe("thechat.hermes_platform.event");
+      expect(delivery.payload.event.text).toBe(`summarize this\n\n${block}`);
+      expect(delivery.payload.event).not.toHaveProperty("quote");
+      expect(delivery.body).not.toContain(source.privateText);
+    } finally { webhook.stop(); }
   });
 });
 
