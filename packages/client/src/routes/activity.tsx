@@ -23,11 +23,11 @@ function relativeTime(iso: string) {
 
 function messagePreview(item: ActivityItem | ActivityThreadItem) {
   const content = item.latestMessage.content.trim();
-  return content || "Sent an attachment";
+  return content || (item.latestMessage.forwarded ? "Forwarded a message" : "Sent an attachment");
 }
 
 function rootPreview(item: ActivityThreadItem) {
-  return item.root.content.trim() || "an attachment";
+  return item.root.content.trim() || (item.root.forwarded ? "a forwarded message" : "an attachment");
 }
 
 export function ActivityRoute() {

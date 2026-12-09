@@ -339,7 +339,7 @@ export function registerGlobalWsHandlers(
         !isVisibleHermesConversation(msg.conversationId) &&
         agentProgressNotificationsEnabled()
       ) {
-        fireNotification(msg.senderName, notificationBodyPreview(msg.content), {
+        fireNotification(msg.senderName, notificationBodyPreview(notificationText(msg)), {
           dedupeKey: `message:${msg.id}`,
           coveredByBackgroundPush: true,
         });
@@ -369,7 +369,7 @@ export function registerGlobalWsHandlers(
           if (followed && !open && threadReplyNotificationsEnabled()) {
             fireNotification(
               `${msg.senderName} replied in a thread`,
-              notificationBodyPreview(msg.content),
+              notificationBodyPreview(notificationText(msg)),
               { dedupeKey: `message:${msg.id}`, coveredByBackgroundPush: true },
             );
           }
@@ -394,7 +394,7 @@ export function registerGlobalWsHandlers(
       ) {
         fireNotification(
           `${msg.senderName} mentioned you`,
-          notificationBodyPreview(msg.content),
+          notificationBodyPreview(notificationText(msg)),
           { dedupeKey: `message:${msg.id}`, coveredByBackgroundPush: true },
         );
       }
@@ -409,7 +409,7 @@ export function registerGlobalWsHandlers(
       msg.senderId !== currentUserId &&
       !isVisibleHermesConversation(msg.conversationId)
     ) {
-      fireNotification(msg.senderName, notificationBodyPreview(msg.content), {
+      fireNotification(msg.senderName, notificationBodyPreview(notificationText(msg)), {
         dedupeKey: `message:${msg.id}`,
         coveredByBackgroundPush: true,
       });
@@ -818,6 +818,11 @@ function isVisibleHermesConversation(conversationId: string) {
     visibleScope === hermesScopeKey(conversationId, null) ||
     visibleScope?.startsWith(`${conversationId}:thread:`) === true
   );
+}
+
+/** A forward without a comment has no text of its own. */
+function notificationText(message: { content: string; forwarded?: unknown }) {
+  return message.content.trim() || (message.forwarded ? "Forwarded a message" : message.content);
 }
 
 function notificationBodyPreview(content: string) {

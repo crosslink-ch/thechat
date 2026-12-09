@@ -1,4 +1,4 @@
-import { Copy, Link, MessageSquareText, Pencil, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
+import { Copy, Forward, Link, MessageSquareText, Pencil, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
 import { isWeb } from "../platform/environment";
 
 /** What the message actions need to know about one message. */
@@ -26,6 +26,8 @@ export interface MessageActionTarget {
    * its actions instead), so a part of it can be quoted or copied.
    */
   requestSelectText?: () => void;
+  /** Opens the Forward dialog (a copy of the message into another channel or DM). */
+  requestForward?: () => void;
   /**
    * Asks to delete the message for everyone (the confirmation). Present only
    * on the signed-in user's own saved messages, where the conversation still
@@ -107,6 +109,14 @@ export const MESSAGE_ACTIONS: readonly MessageAction[] = [
     toolbar: "more",
     available: (target) => target.saved && target.text.length > 0 && Boolean(target.requestSelectText),
     run: (target) => target.requestSelectText?.(),
+  },
+  {
+    id: "forward",
+    label: "Forward message",
+    icon: Forward,
+    toolbar: "more",
+    available: (target) => target.saved && Boolean(target.requestForward),
+    run: (target) => target.requestForward?.(),
   },
   // Destructive, so it stays the last entry.
   {

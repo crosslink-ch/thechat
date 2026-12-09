@@ -3,9 +3,15 @@ import { create } from "zustand";
 
 const TOAST_MS = 1600;
 
+/** A button in the toast, e.g. "Open" to go where something was sent. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 interface ToastStore {
-  toast: { id: number; text: string; durationMs: number } | null;
-  show: (text: string, durationMs: number) => void;
+  toast: { id: number; text: string; durationMs: number; action?: ToastAction } | null;
+  show: (text: string, durationMs: number, action?: ToastAction) => void;
   dismiss: (id: number) => void;
 }
 
@@ -13,7 +19,7 @@ let nextId = 0;
 
 const useToastStore = create<ToastStore>()((set, get) => ({
   toast: null,
-  show: (text, durationMs) => set({ toast: { id: ++nextId, text, durationMs } }),
+  show: (text, durationMs, action) => set({ toast: { id: ++nextId, text, durationMs, action } }),
   dismiss: (id) => {
     if (get().toast?.id === id) set({ toast: null });
   },
@@ -23,8 +29,8 @@ const useToastStore = create<ToastStore>()((set, get) => ({
  * A short confirmation at the bottom of the window ("Link copied"), for
  * actions whose button is gone when they finish, such as a menu item.
  */
-export function showToast(text: string, durationMs = TOAST_MS) {
-  useToastStore.getState().show(text, durationMs);
+export function showToast(text: string, durationMs = TOAST_MS, action?: ToastAction) {
+  useToastStore.getState().show(text, durationMs, action);
 }
 
 /** Renders the current toast; mounted once, as the last child of the main pane. */
@@ -50,6 +56,20 @@ export function Toaster() {
           className="absolute bottom-28 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-[1.25rem] border border-border-strong bg-elevated px-3.5 py-2 text-center text-[0.929rem] text-text shadow-input animate-slide-up"
         >
           {toast.text}
+          {toast.action && (
+            <button
+              type="button"
+              data-toast-action=""
+              onClick={() => {
+                const { action, id } = toast;
+                useToastStore.getState().dismiss(id);
+                action!.run();
+              }}
+              className="pointer-events-auto ml-2.5 cursor-pointer rounded-md border-none bg-transparent px-1 py-0 font-[inherit] text-[0.929rem] font-semibold text-accent hover:underline"
+            >
+              {toast.action.label}
+            </button>
+          )}
         </span>
       )}
     </div>

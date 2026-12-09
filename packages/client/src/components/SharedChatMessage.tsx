@@ -17,6 +17,8 @@ import {
 import { useMessageToolbarStore, usingKeyboard } from "../stores/message-toolbar";
 import { Avatar } from "./Avatar";
 import { requestMessageDeletion } from "./DeleteMessageDialog";
+import { ForwardedMessageCard } from "./ForwardedMessageCard";
+import { requestMessageForward } from "./ForwardMessageDialog";
 import type { MentionUser } from "./MentionList";
 import { MessageEditor } from "./MessageEditor";
 import { MessageQuoteCard, useQuoteComposer } from "./MessageQuote";
@@ -194,6 +196,7 @@ export function SharedChatMessage({
       : undefined,
     requestDelete: changeable ? () => requestMessageDeletion(message) : undefined,
     requestQuote: quoteInto && saved ? () => quoteInto(quoteWholeMessage(message)) : undefined,
+    requestForward: saved ? () => requestMessageForward(message) : undefined,
     requestSelectText: !hoverDevice && quoteInto && saved && !editing ? () => setSelectingText(true) : undefined,
   };
   const actions = availableMessageActions(actionTarget);
@@ -407,7 +410,12 @@ export function SharedChatMessage({
             )}
           </>
         )}
-        <SharedMessageAttachments attachments={message.attachments ?? []} />
+        {/* A forward's files are the copies in its card. */}
+        {message.forwarded ? (
+          <ForwardedMessageCard forwarded={message.forwarded} attachments={message.attachments ?? []} />
+        ) : (
+          <SharedMessageAttachments attachments={message.attachments ?? []} />
+        )}
         {message.thread && !message.parentMessageId && onOpenThread && !hideThreadActions && (
           <ThreadReplySummary
             summary={message.thread}
@@ -477,7 +485,7 @@ function EditedLabel({ editedAt }: { editedAt?: string | null }) {
 
 /** One line for the action sheet: the text, else what is attached. */
 function messagePreview(message: ChatMessage) {
-  const text = (message.content ?? "").replace(/\s+/g, " ").trim();
+  const text = (message.content || message.forwarded?.text || "").replace(/\s+/g, " ").trim();
   if (text) return text;
   const files = message.attachments ?? [];
   if (files.length === 1) return files[0]!.fileName;
