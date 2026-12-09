@@ -172,7 +172,7 @@ export async function getMessages(
     .from(messages)
     .innerJoin(users, eq(messages.senderId, users.id))
     .where(and(...conditions))
-    .orderBy(desc(messages.createdAt))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(limit);
   const chronological = rows.reverse();
   const includeAttachments =

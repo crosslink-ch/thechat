@@ -2,6 +2,7 @@ import type {
   ActivityItem,
   ActivitySnapshot,
   ActivityThreadItem,
+  UnreadAnchor,
 } from "@thechat/shared";
 import { channelDisplayName } from "@thechat/shared";
 import {
@@ -10,6 +11,7 @@ import {
   eq,
   inArray,
   ne,
+  sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { isNull, or } from "drizzle-orm";
@@ -24,6 +26,8 @@ import {
   workspaceMembers,
   workspaces,
 } from "../db/schema";
+import { publishWsEventToUsers } from "../realtime";
+import { mainTimelineCondition } from "./message-threads";
 import { quotesForMessages } from "./message-quotes";
 import { ServiceError } from "./errors";
 
@@ -86,6 +90,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
       workspaceId: workspaces.id,
       workspaceName: workspaces.name,
       messageId: messages.id,
+      manualAnchor: messageUnreads.manualAnchor,
       threadId: messages.threadId,
       threadTitle: conversationThreads.title,
       senderId: messages.senderId,
@@ -141,7 +146,12 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
     userId,
     [...new Set(rows.filter((row) => row.conversationType === "direct").map((row) => row.conversationId))],
   );
+  const unreadAnchors: UnreadAnchor[] = [];
   for (const row of rows) {
+    if (row.manualAnchor) {
+      unreadAnchors.push({ conversationId: row.conversationId, messageId: row.messageId,
+        threadId: row.threadId, parentMessageId: row.parentMessageId });
+    }
     // A reply that stayed in its thread is a thread item, not a channel unread.
     if (row.parentMessageId && !row.alsoSentToConversation) {
       const thread = threads.get(row.parentMessageId);
@@ -228,6 +238,7 @@ export async function listActivity(userId: string): Promise<ActivitySnapshot> {
     items: [...grouped.values()],
     threads: [...threads.values()],
     totalUnreadMessages: rows.length,
+    ...(unreadAnchors.length ? { unreadAnchors } : {}),
   };
 }
 
@@ -281,10 +292,70 @@ async function requireActivityConversationAccess(
   }
 }
 
+/** Mark the visible suffix, not every message stored under the conversation ID. */
+export async function markMessagesUnread(conversationId: string, userId: string, messageId: string): Promise<UnreadAnchor> {
+  const anchor = await db.transaction(async (tx) => {
+    // Activity belongs to human workspace participants. Serialize two marks by
+    // this member, and keep both memberships valid until the write commits.
+    const [access] = await tx.select({ userId: conversationParticipants.userId })
+      .from(conversationParticipants)
+      .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
+      .innerJoin(workspaceMembers, and(eq(workspaceMembers.workspaceId, conversations.workspaceId),
+        eq(workspaceMembers.userId, conversationParticipants.userId)))
+      .innerJoin(users, eq(users.id, conversationParticipants.userId))
+      .where(and(eq(conversationParticipants.conversationId, conversationId),
+        eq(conversationParticipants.userId, userId), eq(users.type, "human")))
+      .for("no key update", { of: [conversationParticipants, workspaceMembers] });
+    if (!access) throw new ServiceError("A human conversation member is required", 403);
+
+    const [target] = await tx.select({ messageId: messages.id, conversationId: messages.conversationId,
+      threadId: messages.threadId, parentMessageId: messages.parentMessageId,
+      // A JS Date would round Postgres microseconds and could mark an earlier message.
+      createdAt: sql<string>`${messages.createdAt}::text`,
+    }).from(messages).where(and(eq(messages.id, messageId), eq(messages.conversationId, conversationId)))
+      .for("key share");
+    if (!target) throw new ServiceError("Message not found", 404);
+    const task = target.threadId ? eq(messages.threadId, target.threadId) : isNull(messages.threadId);
+    const sameParent = target.parentMessageId ? eq(messages.parentMessageId, target.parentMessageId) : isNull(messages.parentMessageId);
+    const scope = and(eq(messages.conversationId, conversationId), task);
+
+    // Move only the divider. Older unreads, and anchors in other scopes, survive.
+    await tx.update(messageUnreads).set({ manualAnchor: false }).where(and(
+      eq(messageUnreads.userId, userId), eq(messageUnreads.conversationId, conversationId), eq(messageUnreads.manualAnchor, true),
+      inArray(messageUnreads.messageId, tx.select({ id: messages.id }).from(messages).where(and(scope, sameParent))),
+    ));
+    await tx.execute(sql`
+      INSERT INTO message_unreads (message_id, conversation_id, user_id, manual_only)
+      SELECT id, conversation_id, ${userId}::uuid, true FROM ${messages}
+      WHERE ${scope} AND ${target.parentMessageId ? sameParent : mainTimelineCondition()}
+        AND (${messages.createdAt}, ${messages.id}) >= (${target.createdAt}::timestamptz, ${messageId}::uuid)
+      ORDER BY ${messages.createdAt}, ${messages.id}
+      FOR KEY SHARE
+      ON CONFLICT DO NOTHING
+    `);
+    await tx.update(messageUnreads).set({ manualAnchor: true }).where(and(
+      eq(messageUnreads.userId, userId), eq(messageUnreads.messageId, messageId),
+    ));
+    return { conversationId: target.conversationId, messageId: target.messageId,
+      threadId: target.threadId, parentMessageId: target.parentMessageId };
+  });
+  await publishWsEventToUsers([userId], { type: "messages_marked_unread", ...anchor });
+  return anchor;
+}
+
 export type ConversationReadSelection =
   | { messageIds: string[]; threadId?: string | null }
   /** Everything in the main timeline, or every reply of one thread. */
   | { all: true; rootMessageId?: string };
+
+// Only manual marks need this extra invalidation. In particular a visible
+// client's repeated read of already-read IDs must not cause a refresh loop.
+const readFlags = { manualOnly: messageUnreads.manualOnly, manualAnchor: messageUnreads.manualAnchor };
+async function notifyManualRead(userId: string, conversationId: string | null, removed: { manualOnly: boolean; manualAnchor: boolean }[]) {
+  if (removed.some(row => row.manualOnly || row.manualAnchor)) {
+    await publishWsEventToUsers([userId], { type: "manual_unreads_read", conversationId });
+  }
+}
 
 export async function markConversationRead(
   conversationId: string,
@@ -299,7 +370,7 @@ export async function markConversationRead(
     const scope = selection.rootMessageId
       ? eq(messages.parentMessageId, selection.rootMessageId)
       : or(isNull(messages.parentMessageId), eq(messages.alsoSentToConversation, true));
-    await db
+    const removed = await db
       .delete(messageUnreads)
       .where(
         and(
@@ -313,7 +384,8 @@ export async function markConversationRead(
               .where(and(eq(messages.conversationId, conversationId), scope)),
           ),
         ),
-      );
+      ).returning(readFlags);
+    await notifyManualRead(userId, conversationId, removed);
     return listActivity(userId);
   }
 
@@ -342,7 +414,7 @@ export async function markConversationRead(
   // a range can consume an earlier transaction that committed after the snapshot
   // but before this request, losing an unread message the user never saw.
   if (renderedMessages.length === 0) return listActivity(userId);
-  await db
+  const removed = await db
     .delete(messageUnreads)
     .where(
       and(
@@ -350,14 +422,15 @@ export async function markConversationRead(
         eq(messageUnreads.conversationId, conversationId),
         inArray(messageUnreads.messageId, renderedMessages.map((message) => message.id)),
       ),
-    );
-
+    ).returning(readFlags);
+  await notifyManualRead(userId, conversationId, removed);
   return listActivity(userId);
 }
 
 export async function markAllActivityRead(
   userId: string,
 ): Promise<ActivitySnapshot> {
-  await db.delete(messageUnreads).where(eq(messageUnreads.userId, userId));
+  const removed = await db.delete(messageUnreads).where(eq(messageUnreads.userId, userId)).returning(readFlags);
+  await notifyManualRead(userId, null, removed);
   return listActivity(userId);
 }
