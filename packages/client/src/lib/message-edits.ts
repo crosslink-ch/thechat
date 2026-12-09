@@ -37,6 +37,11 @@ export function rememberMessageEdit(edit: MessageEdit) {
   return true;
 }
 
+/** The newest edit of a message this session has seen, if any. */
+export function latestMessageEdit(messageId: string): MessageEdit | undefined {
+  return latestEdits.get(messageId);
+}
+
 /** Forget edits of deleted messages: only their IDs are kept, never their text. */
 export function forgetMessageEdits(ids: Iterable<string>) {
   for (const id of ids) latestEdits.delete(id);

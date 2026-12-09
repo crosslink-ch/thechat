@@ -1,4 +1,4 @@
-import { Copy, Link, MessageSquareText, Pencil, Trash2, type LucideIcon } from "lucide-react";
+import { Copy, Link, MessageSquareText, Pencil, TextCursorInput, TextQuote, Trash2, type LucideIcon } from "lucide-react";
 import { isWeb } from "../platform/environment";
 
 /** What the message actions need to know about one message. */
@@ -15,6 +15,17 @@ export interface MessageActionTarget {
    * user's own saved messages, where the conversation still takes changes.
    */
   requestEdit?: () => void;
+  /**
+   * Puts the whole message as a quote into the composer of the view it is
+   * shown in (the thread panel's for a message in the panel). Absent where
+   * nothing can be sent.
+   */
+  requestQuote?: () => void;
+  /**
+   * Touch only: lets the message's text be selected (holding a message opens
+   * its actions instead), so a part of it can be quoted or copied.
+   */
+  requestSelectText?: () => void;
   /**
    * Asks to delete the message for everyone (the confirmation). Present only
    * on the signed-in user's own saved messages, where the conversation still
@@ -80,6 +91,22 @@ export const MESSAGE_ACTIONS: readonly MessageAction[] = [
     toolbar: "more",
     available: (target) => target.saved && Boolean(target.requestEdit),
     run: (target) => target.requestEdit?.(),
+  },
+  {
+    id: "quote",
+    label: "Quote message",
+    icon: TextQuote,
+    toolbar: "more",
+    available: (target) => target.saved && Boolean(target.requestQuote),
+    run: (target) => target.requestQuote?.(),
+  },
+  {
+    id: "select-text",
+    label: "Select text",
+    icon: TextCursorInput,
+    toolbar: "more",
+    available: (target) => target.saved && target.text.length > 0 && Boolean(target.requestSelectText),
+    run: (target) => target.requestSelectText?.(),
   },
   // Destructive, so it stays the last entry.
   {

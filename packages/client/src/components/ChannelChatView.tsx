@@ -29,6 +29,8 @@ import {
 import type { MessageInput } from "../lib/composer-parts";
 import { useAuthStore } from "../stores/auth";
 import { lastOwnMessageId, requestMessageEdit } from "../stores/message-edit";
+import { QuoteComposerProvider } from "./MessageQuote";
+import { SelectionQuoteButton } from "./SelectionQuoteButton";
 
 const noop = () => {};
 const NO_PROGRESS: ActiveHermesInvocationProgress[] = [];
@@ -204,9 +206,13 @@ export function ChannelChatView({
     [onSend, scrollToBottom],
   );
 
+  const composerDraftKey = draftKey ?? `channel:${conversationId ?? scrollScopeKey}`;
+
   return (
-    <>
+    // Quotes from this list go into this composer (none when read-only).
+    <QuoteComposerProvider draftKey={readOnlyNotice ? null : composerDraftKey}>
       <div className="relative flex min-h-0 flex-1 flex-col">
+        <SelectionQuoteButton scrollContainerRef={scrollContainerRef} messages={messages} />
         <div
           ref={scrollContainerRef}
           data-testid="channel-chat-scroll"
@@ -290,7 +296,7 @@ export function ChannelChatView({
       {readOnlyNotice ?? (
         <InputBar
           convId={undefined}
-          draftKey={draftKey ?? `channel:${conversationId ?? scrollScopeKey}`}
+          draftKey={composerDraftKey}
           optimisticSend
           onSend={(content, _images, attachmentIds) =>
             handleSend(content, attachmentIds)
@@ -303,7 +309,7 @@ export function ChannelChatView({
           }
         />
       )}
-    </>
+    </QuoteComposerProvider>
   );
 }
 

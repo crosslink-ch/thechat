@@ -11,8 +11,11 @@ import {
 import {
   composerFromText,
   EMPTY_COMPOSER_DOCUMENT,
+  withComposerQuote,
   type MessageInput,
 } from "../lib/composer-parts";
+import { composerQuoteStale } from "../lib/message-quote";
+import { ComposerQuoteCard } from "./MessageQuote";
 import { RichInput, type RichInputHandle } from "./RichInput";
 import { VoiceRecorder } from "./VoiceRecorder";
 import { SlashCommandMenu } from "./SlashCommandMenu";
@@ -163,6 +166,12 @@ function ScopedInputBar({
   const setSendingAttachments = useComposerDraftsStore(
     (state) => state.setSendingAttachments,
   );
+  // The message the next send quotes (Quote on a selection or a message).
+  const quoteDraft = useComposerDraftsStore((state) => state.quoteDrafts[draftKey]);
+  const quoteFocus = useComposerDraftsStore((state) => state.quoteFocus[draftKey]);
+  const removeQuoteDraft = useComposerDraftsStore((state) => state.removeQuoteDraft);
+  const clearQuoteDraft = useComposerDraftsStore((state) => state.clearQuoteDraft);
+  const restoreQuoteDraft = useComposerDraftsStore((state) => state.restoreQuoteDraft);
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
 
@@ -229,6 +238,14 @@ function ScopedInputBar({
     if (!autoFocusKey) return;
     inputRef.current?.focus();
   }, [autoFocusKey]);
+
+  // A quote was just put in here: type the reply. After the menu or sheet it
+  // came from has closed, so their focus handling does not take it back.
+  useEffect(() => {
+    if (!quoteFocus) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [quoteFocus]);
 
   // Re-focus when another UI surface (command palette, picker, etc.) requests
   // it. Each request is taken once, by the composer open at the time or the
@@ -688,10 +705,19 @@ function ScopedInputBar({
       // The whole draft, mentions included, so a failed send restores them.
       const submittedDraft = draftState.drafts[draftKey] ?? text;
       const submittedImages = images.length > 0 ? [...images] : undefined;
+      const submittedQuote = draftState.quoteDrafts[draftKey];
+      const content = withComposerQuote(text, submittedQuote);
       const send = () =>
         sharedUpload
-          ? sendSharedContent(text)
-          : requestSend(text, submittedImages);
+          ? sendSharedContent(content)
+          : requestSend(content, submittedImages);
+      // A rejected send puts the quote back with its text, unless another
+      // quote was picked meanwhile or its source is gone or changed.
+      const restoreQuote = () => {
+        if (submittedQuote && !composerQuoteStale(submittedQuote)) {
+          restoreQuoteDraft(draftKey, submittedQuote);
+        }
+      };
 
       if (!optimisticSend) {
         return (async () => {
@@ -700,6 +726,7 @@ function ScopedInputBar({
             if (!accepted) return false;
             clearSubmittedText(submittedRevision);
             if (submittedImages) removeAcceptedImages(submittedImages);
+            if (submittedQuote) clearQuoteDraft(draftKey, submittedQuote);
             return true;
           } catch {
             return false;
@@ -716,6 +743,7 @@ function ScopedInputBar({
 
       const clearedRevision = clearSubmittedText(submittedRevision);
       if (clearedRevision === null) return false;
+      if (submittedQuote) clearQuoteDraft(draftKey, submittedQuote);
 
       // Clearing the scoped draft makes the send feel immediate. The transport
       // still owns acceptance; a rejected send restores only if the user has
@@ -724,17 +752,19 @@ function ScopedInputBar({
         try {
           const accepted = await send();
           if (!accepted) {
-            restoreDraft(draftKey, clearedRevision, submittedDraft);
+            if (restoreDraft(draftKey, clearedRevision, submittedDraft)) restoreQuote();
             return;
           }
           if (submittedImages) removeAcceptedImages(submittedImages);
         } catch {
-          restoreDraft(draftKey, clearedRevision, submittedDraft);
+          if (restoreDraft(draftKey, clearedRevision, submittedDraft)) restoreQuote();
         }
       })();
       return true;
     },
     [
+      clearQuoteDraft,
+      restoreQuoteDraft,
       clearSubmittedText,
       draftKey,
       images,
@@ -751,21 +781,30 @@ function ScopedInputBar({
 
   // Called when RichInput has empty text but user presses Enter — allow if images exist
   const handleEmptySubmitAttempt = useCallback(async () => {
+    // Files sent without text still carry the quote shown above them.
+    const quote = useComposerDraftsStore.getState().quoteDrafts[draftKey];
+    const content = withComposerQuote("", quote);
+    const sent = (accepted: boolean) => {
+      if (accepted && quote) clearQuoteDraft(draftKey, quote);
+      return accepted;
+    };
     if (sharedUpload && sharedDrafts.length > 0 && sharedReady) {
-      return sendSharedContent("");
+      return sent(await sendSharedContent(content));
     }
     if (images.length > 0) {
       const submittedImages = [...images];
       try {
-        const accepted = await requestSend("", submittedImages);
+        const accepted = await requestSend(content, submittedImages);
         if (accepted) removeAcceptedImages(submittedImages);
-        return accepted;
+        return sent(accepted);
       } catch {
         return false;
       }
     }
     return false;
   }, [
+    clearQuoteDraft,
+    draftKey,
     images,
     removeAcceptedImages,
     requestSend,
@@ -884,7 +923,7 @@ function ScopedInputBar({
       if (canSubmit || localDraftRef.current.text.trim().length > 0) {
         handleSubmit();
       } else if (sharedDrafts.length > 0) {
-        void sendSharedContent("");
+        void handleEmptySubmitAttempt();
       }
       return;
     }
@@ -978,6 +1017,17 @@ function ScopedInputBar({
         }}
         onFocus={() => setSlashMenuDismissed(false)}
       >
+        {quoteDraft && (
+          <div className="composer-attachment-tray flex px-3 pt-3">
+            <ComposerQuoteCard
+              quote={quoteDraft}
+              onRemove={() => {
+                removeQuoteDraft(draftKey);
+                inputRef.current?.focus();
+              }}
+            />
+          </div>
+        )}
         {/* Image preview strip */}
         {images.length > 0 && (
           <div className="composer-attachment-tray flex flex-wrap gap-2 px-3 pt-3">
@@ -1124,7 +1174,12 @@ function ScopedInputBar({
               disabled={sendingShared}
               onBusyChange={handleVoiceBusyChange}
               scope={sharedUpload}
-              onSend={(attachmentId) => requestSend("", undefined, [attachmentId])}
+              onSend={async (attachmentId) => {
+                const quote = useComposerDraftsStore.getState().quoteDrafts[draftKey];
+                const accepted = await requestSend(withComposerQuote("", quote), undefined, [attachmentId]);
+                if (accepted && quote) clearQuoteDraft(draftKey, quote);
+                return accepted;
+              }}
             />
           )}
           <div hidden={voiceBusy} className={voiceBusy ? "hidden" : "contents"}>

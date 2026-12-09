@@ -162,6 +162,17 @@
     top: 0;
     right: 0;
   }
+  /* The quote card's remove button: a full touch target in its corner. */
+  .chat-composer .composer-quote {
+    width: 100%;
+    padding-right: 48px;
+  }
+  .chat-composer .composer-quote-remove {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
   /* Approvals and questions moved into bot request cards; they keep the
      same phone rules: 44px touch targets and a 16px field (no iOS zoom). */
   .hermes-interaction-card, .bot-request-card {
@@ -215,6 +226,12 @@
   -webkit-user-select: none;
   user-select: none;
   touch-action: pan-y pinch-zoom;
+}
+/* After "Select text" in the sheet: the text takes the platform's selection. */
+[data-message-touch][data-text-select] [data-quote-source] {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
 }
 [data-message-touch] input,
 [data-message-touch] textarea,

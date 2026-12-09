@@ -226,7 +226,17 @@ export function MessageActionsToolbar({
             </ToolbarButton>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} className={`${menuContentClass} z-50`}>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={6}
+              collisionPadding={8}
+              className={`${menuContentClass} z-50`}
+              // An action that moved the focus into a composer (Quote message)
+              // keeps it there instead of handing it back to More.
+              onCloseAutoFocus={(event) => {
+                if (document.activeElement?.closest(".chat-composer")) event.preventDefault();
+              }}
+            >
               {more.map((action, index) => (
                 <Fragment key={action.id}>
                   {action.destructive && index > 0 && !more[index - 1]!.destructive && (
