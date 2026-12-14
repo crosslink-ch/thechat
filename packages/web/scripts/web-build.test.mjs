@@ -10,7 +10,13 @@ const desktopConfig = here("../../desktop/vite.config.ts");
 
 test("browser document has product branding and a zoomable phone viewport", async () => {
   const html = await readFile(here("../index.html"), "utf8");
-  assert.match(html, /href="\/thechat\.png"/);
+  // New icon URLs so browsers with a cached old favicon fetch the new one.
+  assert.match(html, /rel="icon" href="\/favicon\.ico" sizes="32x32"/);
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"/);
+  const svg = await readFile(here("../../client/public/favicon.svg"), "utf8");
+  assert.match(svg, /prefers-color-scheme:dark/);
+  const ico = await readFile(here("../../client/public/favicon.ico"));
+  assert.ok(ico.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0])));
   assert.match(html, /viewport-fit=cover/);
   assert.match(html, /interactive-widget=resizes-content/);
   assert.doesNotMatch(html, /user-scalable=no|maximum-scale=1/);
