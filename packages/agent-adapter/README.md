@@ -32,7 +32,7 @@ DM the bot or mention it in a channel. Each top-level message starts a new sessi
 
 **Anyone you allow can use the agent with your files and login.** Start with only your own email. The list is required: use comma-separated workspace emails or user IDs. `*` allows everyone in the bot's workspaces. Anyone in a channel can see the replies, and earlier thread messages can become context. Use a DM for private work.
 
-The agent keeps its own permissions. The adapter does not grant extra access. It cannot relay approval prompts yet and declines ACP permission requests. It can tell the agent about attachment names, but it does not open files from chat.
+The agent keeps its own permissions. The adapter does not grant extra access. To let Claude Code edit files, start it with `claude -- --permission-mode acceptEdits`. For OpenCode, set what it may not do to `deny` instead of `ask` in `opencode.json`: a declined `ask` ends its turn, while after a `deny` it carries on another way. It cannot relay approval prompts yet and declines ACP permission requests. It can tell the agent about attachment names, but it does not open files from chat.
 
 ## Keep it running
 

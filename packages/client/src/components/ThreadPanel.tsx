@@ -135,6 +135,13 @@ export function ThreadPanel({
   const replyKey = thread.replies.map((reply) => reply.id).join(",");
   const typingKey = typingNames.join("|");
   const initializedRef = useRef<string | null>(null);
+  // Tracked on scroll, before a new reply grows the content: measured afterwards,
+  // a reply taller than the margin would always look like the reader had left.
+  const atBottomRef = useRef(true);
+  const trackBottom = () => {
+    const scroller = scrollRef.current;
+    if (scroller) atBottomRef.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
+  };
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller || thread.loading || !thread.root) return;
@@ -146,10 +153,10 @@ export function ThreadPanel({
         : null;
       if (target) target.scrollIntoView({ block: "center" });
       else scroller.scrollTop = scroller.scrollHeight;
+      trackBottom();
       return;
     }
-    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
-    if (nearBottom) scroller.scrollTop = scroller.scrollHeight;
+    if (atBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
   }, [conversationId, highlightMessageId, replyKey, rootMessageId, thread.loading, thread.root, typingKey]);
 
   // -- Read state: what the panel shows is read (while the page is visible).
@@ -277,7 +284,7 @@ export function ThreadPanel({
       </header>
 
       <SelectionQuoteButton scrollContainerRef={scrollRef} messages={threadMessagesRef.current} />
-      <div ref={scrollRef} data-testid="thread-panel-scroll" className="min-h-0 flex-1 overflow-y-auto pb-3">
+      <div ref={scrollRef} onScroll={trackBottom} data-testid="thread-panel-scroll" className="min-h-0 flex-1 overflow-y-auto pb-3">
         {thread.loading && (
           <div className="px-5 py-8 text-center text-[0.929rem] text-text-dimmed">Loading thread...</div>
         )}

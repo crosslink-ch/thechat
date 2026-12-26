@@ -50,11 +50,11 @@ test('an agent bot is created, set up, messaged and answers in the thread', asyn
   await expect(setup).toContainText(`curl -fsSo ~/thechat-agent.mjs ${apiURL}/agent/thechat-agent.mjs`);
   await expect(setup).toContainText(`THECHAT_BASE_URL=${apiURL}`);
   await expect(setup).toContainText(`THECHAT_ALLOWED_USERS=${f.alice.email}`);
-  await expect(setup).toContainText(/node thechat-agent\.mjs claude$/);
+  await expect(setup).toContainText(/node ~\/thechat-agent\.mjs claude$/);
   await assertContained(page, '[role=dialog]');
   await evidence(page, `${info.project.name}-3-setup-claude`);
   await dialog.getByRole('radio', { name: 'OpenCode' }).check();
-  await expect(setup).toContainText(/node thechat-agent\.mjs opencode$/);
+  await expect(setup).toContainText(/node ~\/thechat-agent\.mjs opencode$/);
   await evidence(page, `${info.project.name}-4-setup-opencode`);
   await dialog.getByRole('radio', { name: 'Other' }).check();
   await expect(setup).toContainText('node ~/thechat-agent.mjs acp -- <your agent command>');
@@ -102,6 +102,9 @@ test('an agent bot is created, set up, messaged and answers in the thread', asyn
   await expect(panel.getByTestId('thread-replies')).toContainText('It is a team chat with bots.');
   await expect(panel.getByText('Claude is typing...', { exact: true })).toHaveCount(0);
   await evidence(page, `${info.project.name}-7-thread`);
+  // The reader was at the bottom, so a long answer is followed to its end.
+  await reply(Array.from({ length: 40 }, (_, line) => `Line ${line + 1}`).join('\n\n'));
+  await expect(panel.getByText('Line 40', { exact: true })).toBeInViewport();
 
   // A lost token: a new key brings the setup command back.
   await page.goto('/#/bots/manage');
