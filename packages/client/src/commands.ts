@@ -16,6 +16,8 @@ export interface Keybinding {
 export interface Command {
   id: string;
   label: string;
+  /** Other words the command is found by in the palette. */
+  keywords?: string[];
   shortcut: string | null;
   keybinding: Keybinding | null;
   hidden?: boolean;
@@ -171,8 +173,9 @@ export function createCommands(
       },
     },
     {
-      id: "add-hermes-bot",
-      label: "Add Hermes Bot",
+      id: "add-bot",
+      label: "Add bot",
+      keywords: ["Hermes", "Claude Code", "OpenCode", "agent"],
       shortcut: null,
       keybinding: null,
       execute: () => {
