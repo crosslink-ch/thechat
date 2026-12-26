@@ -102,7 +102,11 @@ const SERVER_TASK_LOOKUP_DEBOUNCE_MS = 150;
 
 function matchCommands(commands: Command[], text: string) {
   const query = text.toLowerCase();
-  return commands.filter((command) => !command.hidden && command.label.toLowerCase().includes(query));
+  return commands.filter(
+    (command) =>
+      !command.hidden &&
+      [command.label, ...(command.keywords ?? [])].some((name) => name.toLowerCase().includes(query)),
+  );
 }
 
 /** Tasks older than the cached directory holds, looked up by title on the server. */

@@ -22,6 +22,7 @@ import {
 } from "../stores/thread-panel";
 import { useMessageThread } from "../hooks/useMessageThread";
 import { useMentionNames } from "../hooks/useMentionNames";
+import { useThreadTyping } from "../hooks/useThreadTyping";
 import { isAuthenticated } from "../lib/auth-identity";
 import type { MessageInput } from "../lib/composer-parts";
 import type { ChatMessage } from "@thechat/shared";
@@ -65,6 +66,7 @@ export function ThreadPanel({
   const [alsoSend, setAlsoSend] = useState(false);
 
   const thread = useMessageThread({ conversationId, rootMessageId, token, selfUser: user });
+  const typingNames = useThreadTyping(conversationId, rootMessageId);
 
   useEffect(() => {
     void loadWidth();
@@ -129,8 +131,9 @@ export function ThreadPanel({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [closeThread]);
 
-  // -- Scrolling: open at the bottom (or at the linked reply), follow new replies.
+  // -- Scrolling: open at the bottom (or at the linked reply), follow new replies and typing.
   const replyKey = thread.replies.map((reply) => reply.id).join(",");
+  const typingKey = typingNames.join("|");
   const initializedRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -147,7 +150,7 @@ export function ThreadPanel({
     }
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
     if (nearBottom) scroller.scrollTop = scroller.scrollHeight;
-  }, [conversationId, highlightMessageId, replyKey, rootMessageId, thread.loading, thread.root]);
+  }, [conversationId, highlightMessageId, replyKey, rootMessageId, thread.loading, thread.root, typingKey]);
 
   // -- Read state: what the panel shows is read (while the page is visible).
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
@@ -347,6 +350,11 @@ export function ThreadPanel({
                 </Fragment>
               ))}
             </div>
+            {typingNames.length > 0 && (
+              <div className="animate-pulse px-5 py-1 pb-2 text-[0.786rem] text-text-dimmed">
+                {typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing...
+              </div>
+            )}
           </>
         )}
       </div>

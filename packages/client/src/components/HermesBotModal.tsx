@@ -5,6 +5,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { create } from "zustand";
 import { API_URL, api } from "../lib/api";
 import { announceBotCreated } from "../lib/bot-events";
+import { edenErrorMessage } from "../lib/eden";
+import { openSearchDestination } from "../lib/search-navigation";
 import { useAuthStore } from "../stores/auth";
 import { requestInputBarFocus } from "../stores/input-focus";
 import { useWorkspacesStore } from "../stores/workspaces";
@@ -14,6 +16,7 @@ import {
   PLAYFUL_BOT_AVATAR_SHAPES,
   type BotAppearance,
 } from "@thechat/shared";
+import { AgentSetup } from "./AgentSetup";
 import { Avatar } from "./Avatar";
 import { BotAppearancePicker } from "./BotAppearancePicker";
 import {
@@ -49,6 +52,49 @@ export const openHermesBotModal = () => {
 const closeHermesBotModal = () => {
   useHermesBotModalState.setState({ open: false });
 };
+
+const BOT_KINDS = [
+  { kind: "hermes", label: "Hermes" },
+  { kind: "webhook", label: "Claude Code, OpenCode or another agent" },
+] as const;
+
+/**
+ * Creates a plain bot in a workspace, for an agent that connects with the
+ * bot's token. A bot that cannot join the workspace is deleted again.
+ */
+async function createAgentBot(
+  name: string,
+  appearance: BotAppearance,
+  workspaceId: string,
+  token: string | null,
+) {
+  const { data: bot, error } = await api.bots.create.post(
+    { kind: "webhook", name, avatarShape: appearance.shape, avatarColor: appearance.color },
+    auth(token),
+  );
+  if (error || !bot || !("apiKey" in bot)) {
+    throw new Error(edenErrorMessage(error, "Failed to create the bot"));
+  }
+  const created = api.bots({ botId: bot.id });
+  try {
+    const { error: joinError } = await created.workspaces.post({ workspaceId }, auth(token));
+    if (joinError) {
+      throw new Error(edenErrorMessage(joinError, "Failed to add the bot to the workspace"));
+    }
+  } catch (joinError) {
+    const deleted = await created.delete(undefined, auth(token)).then(
+      (result) => !result.error,
+      () => false,
+    );
+    if (deleted) throw joinError;
+    announceBotCreated();
+    const reason = joinError instanceof Error ? joinError.message : "Something went wrong";
+    throw new Error(
+      `${reason.replace(/\.$/, "")}. ${name} was created but may not be in the workspace. Connect or delete it on the Bots page.`,
+    );
+  }
+  return bot;
+}
 
 /** A new bot starts with a random look, so it has a face before it exists. */
 function randomAppearance(): BotAppearance {
@@ -87,6 +133,7 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
       eligibleWorkspaces[0]?.id ??
       "",
   );
+  const [kind, setKind] = useState<(typeof BOT_KINDS)[number]["kind"]>("hermes");
   const [name, setName] = useState("");
   const [appearance, setAppearance] = useState(randomAppearance);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
@@ -94,8 +141,11 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
   const [submitting, setSubmitting] = useState(false);
   const [createdBotName, setCreatedBotName] = useState("");
   const [botToken, setBotToken] = useState("");
+  /** Set once an agent bot exists: whom to message, and where. */
+  const [agentBot, setAgentBot] = useState<{ userId: string; workspaceId: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const openedDmRef = useRef(false);
 
   useEffect(() => {
     setWorkspaceId((current) => {
@@ -126,32 +176,66 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
     }
     setSubmitting(true);
     try {
-      const { data: bot, error: createError } = await api.bots.create.post(
-        {
-          kind: "hermes",
-          workspaceId,
-          name: name.trim(),
-          avatarShape: appearance.shape,
-          avatarColor: appearance.color,
-        },
-        auth(token),
-      );
-      if (createError) {
-        throw new Error((createError as any).error || "Failed to create Hermes bot");
-      }
+      let apiKey: string;
+      let agentUserId: string | null = null;
+      if (kind === "webhook") {
+        const bot = await createAgentBot(name.trim(), appearance, workspaceId, token);
+        apiKey = bot.apiKey;
+        agentUserId = bot.userId;
+      } else {
+        const { data: bot, error: createError } = await api.bots.create.post(
+          {
+            kind: "hermes",
+            workspaceId,
+            name: name.trim(),
+            avatarShape: appearance.shape,
+            avatarColor: appearance.color,
+          },
+          auth(token),
+        );
+        if (createError) {
+          throw new Error((createError as any).error || "Failed to create Hermes bot");
+        }
 
-      const apiKey = (bot as any)?.apiKey;
-      if (!apiKey) throw new Error("Hermes bot was created without a bot token");
+        apiKey = (bot as any)?.apiKey;
+        if (!apiKey) throw new Error("Hermes bot was created without a bot token");
+      }
 
       if (activeWorkspace?.id === workspaceId) {
         await selectWorkspace(workspaceId);
       }
       setCreatedBotName(name.trim());
       setBotToken(apiKey);
+      if (agentUserId) setAgentBot({ userId: agentUserId, workspaceId });
       announceBotCreated();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const messageBot = async () => {
+    if (!agentBot) return;
+    setError("");
+    setSubmitting(true);
+    try {
+      await openSearchDestination({
+        kind: "person",
+        userId: agentBot.userId,
+        name: createdBotName,
+        avatar: null,
+        userType: "bot",
+        botKind: "webhook",
+        botAvatar: appearance,
+        workspaceId: agentBot.workspaceId,
+        workspaceName: "",
+        conversationId: null,
+      });
+      openedDmRef.current = true;
+      closeHermesBotModal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the conversation");
       setSubmitting(false);
     }
   };
@@ -178,6 +262,15 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
     window.setTimeout(() => setCopied(false), 1500);
   };
 
+  const errorMessage = error && (
+    <div
+      role="alert"
+      className="mb-3 rounded-lg border border-error-msg-border bg-error-msg-bg px-3 py-2 text-[0.857rem] text-error-bright"
+    >
+      {error}
+    </div>
+  );
+
   return (
     <Dialog.Portal>
       <Dialog.Overlay className={`z-20 ${dialogOverlayClass}`} />
@@ -189,7 +282,7 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (returnFocus?.isConnected) {
+          if (returnFocus?.isConnected && !openedDmRef.current) {
             returnFocus.focus();
           } else {
             requestInputBarFocus();
@@ -204,16 +297,55 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
       >
         <div
           aria-modal="true"
-          className={`fixed left-1/2 top-1/2 z-20 w-[calc(100%-2rem)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 p-6 ${dialogContentClass}`}
+          className={`fixed left-1/2 top-1/2 z-20 w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto p-6 ${dialogContentClass}`}
         >
           <Dialog.Title asChild>
-            <h2 className={`mb-5 ${dialogTitleClass}`}>Add Hermes Bot</h2>
+            <h2 className={`mb-5 ${dialogTitleClass}`}>Add bot</h2>
           </Dialog.Title>
           <Dialog.Description className="sr-only">
-            Choose an eligible workspace and create a Hermes bot. Its setup credential is shown once.
+            Choose an agent and an eligible workspace, then create the bot. Its setup credential is shown once.
           </Dialog.Description>
 
-        {botToken ? (
+        {agentBot ? (
+          <div>
+            <div className="mb-4 flex items-center gap-3">
+              <Avatar
+                aria-hidden="true"
+                name={createdBotName}
+                bot
+                botAvatar={appearance}
+                botMotion="idle"
+                size={40}
+                className="size-10 text-[0.929rem]"
+              />
+              <p className="min-w-0 flex-1 text-[0.929rem] leading-relaxed text-text-muted [overflow-wrap:anywhere]">
+                {createdBotName} was added. Copy the command now: its token is shown only once.
+              </p>
+            </div>
+            <AgentSetup token={botToken} />
+            <div className="mt-4">
+              {errorMessage}
+              <div className="flex gap-2">
+                <button
+                  className={`min-w-0 flex-1 ${buttonClass("secondary", "lg")}`}
+                  type="button"
+                  onClick={messageBot}
+                  disabled={submitting}
+                >
+                  <span className="truncate">Message {createdBotName}</span>
+                </button>
+                <button
+                  className={buttonClass("ghost", "lg")}
+                  type="button"
+                  onClick={closeHermesBotModal}
+                  disabled={submitting}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : botToken ? (
           <div>
             <div className="mb-3 flex items-center gap-3">
               <Avatar
@@ -258,6 +390,32 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
           </div>
         ) : (
         <form onSubmit={handleSubmit} noValidate>
+          <fieldset className="mb-3.5">
+            <legend className={labelClass}>Agent</legend>
+            <div className="grid gap-2">
+              {BOT_KINDS.map((option) => (
+                <label
+                  key={option.kind}
+                  className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-[0.857rem] font-medium text-text transition-colors sm:min-h-0 ${
+                    kind === option.kind
+                      ? "border-accent/70 bg-accent/[0.08]"
+                      : "border-border bg-base hover:border-text-placeholder"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="bot-kind"
+                    checked={kind === option.kind}
+                    onChange={() => setKind(option.kind)}
+                    disabled={submitting}
+                    className="size-3.5 shrink-0 scheme-dark accent-accent"
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
           <label className="mb-3.5 block">
             <span className={labelClass}>Workspace</span>
             <select
@@ -324,14 +482,7 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
             )}
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mb-3 rounded-lg border border-error-msg-border bg-error-msg-bg px-3 py-2 text-[0.857rem] text-error-bright"
-            >
-              {error}
-            </div>
-          )}
+          {errorMessage}
 
           <div className="mt-1 flex gap-2">
             <button
@@ -339,7 +490,7 @@ function HermesBotModalInner({ returnFocus }: { returnFocus: HTMLElement | null 
               type="submit"
               disabled={submitting || !workspaceId}
             >
-              {submitting ? "Adding..." : "Add Bot"}
+              {submitting ? "Adding..." : "Add bot"}
             </button>
             <button
               className={buttonClass("ghost", "lg")}
