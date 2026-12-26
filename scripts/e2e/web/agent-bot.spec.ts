@@ -47,7 +47,7 @@ test('an agent bot is created, set up, messaged and answers in the thread', asyn
   await dialog.getByRole('button', { name: 'Add bot', exact: true }).click();
 
   const setup = dialog.getByRole('group', { name: 'Setup command' });
-  await expect(setup).toContainText(`curl -fsSO ${apiURL}/agent/thechat-agent.mjs`);
+  await expect(setup).toContainText(`curl -fsSo ~/thechat-agent.mjs ${apiURL}/agent/thechat-agent.mjs`);
   await expect(setup).toContainText(`THECHAT_BASE_URL=${apiURL}`);
   await expect(setup).toContainText(`THECHAT_ALLOWED_USERS=${f.alice.email}`);
   await expect(setup).toContainText(/node thechat-agent\.mjs claude$/);
@@ -57,7 +57,7 @@ test('an agent bot is created, set up, messaged and answers in the thread', asyn
   await expect(setup).toContainText(/node thechat-agent\.mjs opencode$/);
   await evidence(page, `${info.project.name}-4-setup-opencode`);
   await dialog.getByRole('radio', { name: 'Other' }).check();
-  await expect(setup).toContainText('node thechat-agent.mjs acp -- <your agent command>');
+  await expect(setup).toContainText('node ~/thechat-agent.mjs acp -- <your agent command>');
   await assertContained(page, '[role=dialog]');
   await evidence(page, `${info.project.name}-5-setup-other`);
   const token = (await setup.textContent())!.match(/THECHAT_BOT_TOKEN=(bot_\S+)/)![1]!;

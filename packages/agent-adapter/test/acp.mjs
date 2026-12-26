@@ -45,6 +45,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (task !== "empty") {
         update(sessionId, "agent_message_chunk", "before");
+        send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "sub-agent text" }, _meta: { "opencode/child-session": { id: "child" } } } } });
         update(sessionId, "tool_call");
         update(sessionId, "tool_call_update");
         if (task !== "fallback") {

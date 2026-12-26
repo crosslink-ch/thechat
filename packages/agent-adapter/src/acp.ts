@@ -11,7 +11,7 @@ type Rpc = {
   error?: { message: string; code: number; data?: { service?: string } };
   params?: {
     sessionId: string;
-    update?: { sessionUpdate: string; content?: { type: string; text?: string } };
+    update?: { sessionUpdate: string; content?: { type: string; text?: string }; _meta?: Record<string, unknown> | null };
     options?: { kind: string; optionId: string }[];
     toolCall?: { kind?: string; title?: string; locations?: { path: string }[] };
   };
@@ -93,6 +93,8 @@ class Connection {
       }
     } else if (method === "session/update" && answer) {
       const update = params?.update;
+      // OpenCode forwards its sub-agents' output here too. Only the main agent answers.
+      if (update?._meta?.["opencode/child-session"]) return;
       if (update?.sessionUpdate === "tool_call") answer.final = "";
       if (update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
         answer.all += update.content.text ?? "";

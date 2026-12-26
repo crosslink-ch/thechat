@@ -29,7 +29,7 @@ export class Adapter {
 
   async catchUp(at: number) {
     this.emails.clear();
-    const missed = await this.client.missed(this.data.lastSeen, this.data.sessions);
+    const missed = await this.client.missed(this.data.lastSeen);
     for (const item of missed) this.receive(item);
     this.checkpoint(at);
     await this.ingress;

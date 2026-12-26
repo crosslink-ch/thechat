@@ -44,7 +44,12 @@ export function fake() {
       const rows = history.filter(m => m.conversationId === conversationId && m.createdAt < before);
       if (root) return Response.json({ root: history.find(m => m.id === root), replies: rows.filter(m => m.parentMessageId === root), hasOlder: false });
       const active = url.searchParams.get("activeSince") ?? "";
-      return Response.json(rows.filter(m => !m.parentMessageId &&
+      // Like the real server, a root always carries the time of its latest reply.
+      const summarized = rows.map(m => {
+        const lastReplyAt = history.filter(r => r.parentMessageId === m.id).map(r => r.createdAt).sort().at(-1);
+        return lastReplyAt ? { ...m, thread: { lastReplyAt } } : m;
+      });
+      return Response.json(summarized.filter(m => !m.parentMessageId &&
         (m.createdAt >= active || (m.thread && m.thread.lastReplyAt >= active))).slice(-100));
     },
     websocket: {

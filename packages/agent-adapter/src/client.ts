@@ -1,6 +1,6 @@
 import type { ChatMessage, DirectConversation, MessageThreadPage, Workspace, WorkspaceWithDetails, WsServerEvent } from "@thechat/shared";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DAY, type Incoming, type Session } from "./state";
+import { DAY, type Incoming } from "./state";
 import { context, rootOf } from "./messages";
 
 class HttpError extends Error {
@@ -57,10 +57,10 @@ export class Client {
     return context([root, ...(index < 0 ? replies : replies.slice(0, index))]);
   }
 
-  async missed(lastSeen: number, sessions: Record<string, Session>) {
+  async missed(lastSeen: number) {
     const since = Math.max(lastSeen, Date.now() - DAY);
     const conversations = new Map<string, boolean>();
-    const threads = new Map<string, { conversationId: string; direct: boolean }>(Object.entries(sessions));
+    const threads = new Map<string, { conversationId: string; direct: boolean }>();
     const found = new Map<string, Incoming>();
     for (const ws of await this.workspaces()) {
       for (const c of ws.channels) conversations.set(c.id, false);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs, parseEnv } from "node:util";
+import util from "node:util";
 import type { AuthUser } from "@thechat/shared";
 import { Acp } from "./acp";
 import { Adapter } from "./adapter";
@@ -18,9 +18,10 @@ Options: --cwd <dir> (default: current directory), --env-file <path>, --help
 Required: THECHAT_BASE_URL, THECHAT_BOT_TOKEN, THECHAT_ALLOWED_USERS (emails or user IDs separated by commas, or *).`;
 
 async function main(args: string[]) {
+  if (Number(process.versions.node.split(".")[0]) < 22) throw new Fatal(`thechat-agent needs Node 22 or newer. This is Node ${process.versions.node}.`);
   const split = args.indexOf("--");
   const extra = split < 0 ? [] : args.splice(split).slice(1);
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+  const { values, positionals } = util.parseArgs({ args, allowPositionals: true, options: {
     cwd: { type: "string" }, "env-file": { type: "string" }, help: { type: "boolean" },
   } });
   if (values.help) return console.log(usage);
@@ -28,7 +29,7 @@ async function main(args: string[]) {
   if (positionals.length !== 1 || !["claude", "opencode", "acp"].includes(name!) || (name === "acp" && !extra[0])) throw new Fatal(usage);
   const cwd = resolve(values.cwd || ".");
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Fatal("--cwd must point to a directory.");
-  const env = { ...(values["env-file"] && parseEnv(readFileSync(values["env-file"], "utf8"))), ...process.env };
+  const env = { ...(values["env-file"] && util.parseEnv(readFileSync(values["env-file"], "utf8"))), ...process.env };
   const token = env.THECHAT_BOT_TOKEN?.trim();
   const allowed = (env.THECHAT_ALLOWED_USERS || "").split(",").map(item => item.trim()).filter(Boolean);
   if (!allowed.length) throw new Fatal("Set THECHAT_ALLOWED_USERS to your email or user ID first.");

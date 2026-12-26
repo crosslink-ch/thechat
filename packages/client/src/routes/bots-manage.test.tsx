@@ -315,7 +315,7 @@ describe("BotsManageRoute", () => {
     expect(snippet).toHaveTextContent("THECHAT_BOT_TOKEN=tc_new_api_key");
     expect(snippet).toHaveTextContent("THECHAT_ALLOWED_USERS=owner@example.com");
     fireEvent.click(screen.getByRole("radio", { name: "OpenCode" }));
-    expect(snippet).toHaveTextContent("node thechat-agent.mjs opencode");
+    expect(snippet).toHaveTextContent("node ~/thechat-agent.mjs opencode");
   });
 
   it("shows no setup command for a bot that receives webhooks", async () => {

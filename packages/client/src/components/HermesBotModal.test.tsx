@@ -308,11 +308,11 @@ describe("HermesBotModal for Claude Code, OpenCode and other agents", () => {
     const snippet = await createAgentBot();
     const command = (run: string) =>
       [
-        "curl -fsSO https://thechat.test/agent/thechat-agent.mjs",
+        "curl -fsSo ~/thechat-agent.mjs https://thechat.test/agent/thechat-agent.mjs",
         "THECHAT_BASE_URL=https://thechat.test \\",
         "  THECHAT_BOT_TOKEN=bot_test_token \\",
         "  THECHAT_ALLOWED_USERS=owner@example.com \\",
-        `  node thechat-agent.mjs ${run}`,
+        `  node ~/thechat-agent.mjs ${run}`,
       ].join("\n");
 
     expect(screen.getByRole("radio", { name: "Claude Code" })).toBeChecked();

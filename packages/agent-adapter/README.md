@@ -4,14 +4,14 @@ Run Claude Code, OpenCode or another ACP agent on your computer and talk to it f
 
 ## Setup
 
-Install Node 22 or later. Sign in to your agent and check it works in your project. In TheChat, create a webhook bot with no URL, add it to your workspace and copy its token. From your project, using your own API URL and email:
+Install Node 22 or later. Sign in to your agent and check it works in your project. In TheChat choose **Add bot**, then **Claude Code, OpenCode or another agent**, and copy the command it shows. Run it in your project folder (macOS, Linux or WSL). It looks like this:
 
 ```sh
-export THECHAT_BASE_URL=https://chat.example.com
-curl -fsSO "$THECHAT_BASE_URL/agent/thechat-agent.mjs"
-export THECHAT_BOT_TOKEN=bot_...
-export THECHAT_ALLOWED_USERS=you@example.com
-node thechat-agent.mjs claude
+curl -fsSo ~/thechat-agent.mjs https://chat-api.example.com/agent/thechat-agent.mjs
+THECHAT_BASE_URL=https://chat-api.example.com \
+  THECHAT_BOT_TOKEN=bot_... \
+  THECHAT_ALLOWED_USERS=you@example.com \
+  node ~/thechat-agent.mjs claude
 ```
 
 Keep the token private. For regular use put the three variables in a file outside your project, set its permissions to `600` and use `--env-file`. Only download the script from a server you trust.
@@ -24,7 +24,7 @@ thechat-agent opencode [options] [-- extra opencode flags]
 thechat-agent acp [options] -- command [args...]
 ```
 
-Use `node thechat-agent.mjs` in place of `thechat-agent` for the download. `opencode` runs `opencode acp`. Options: `--cwd <dir>` selects the project (default: current directory), `--env-file <path>` loads settings, and `--help` prints usage. Shell settings take precedence.
+Use `node ~/thechat-agent.mjs` in place of `thechat-agent` for the download. `opencode` runs `opencode acp`. Options: `--cwd <dir>` selects the project (default: current directory), `--env-file <path>` loads settings, and `--help` prints usage. Shell settings take precedence.
 
 DM the bot or mention it in a channel. Each top-level message starts a new session. Reply in the thread to continue it, even after a restart. In a channel the bot ignores follow-ups addressed only to someone else. Send `stop` in the thread to cancel a turn.
 

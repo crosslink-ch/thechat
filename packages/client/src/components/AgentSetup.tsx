@@ -27,11 +27,11 @@ export function AgentSetup({ token }: { token: string }) {
   const commandRef = useRef<HTMLPreElement>(null);
 
   const command = [
-    `curl -fsSO ${API_URL}/agent/thechat-agent.mjs`,
+    `curl -fsSo ~/thechat-agent.mjs ${API_URL}/agent/thechat-agent.mjs`,
     `THECHAT_BASE_URL=${API_URL} \\`,
     `  THECHAT_BOT_TOKEN=${token} \\`,
     `  THECHAT_ALLOWED_USERS=${shellValue(user?.email ?? user?.id ?? "")} \\`,
-    `  node thechat-agent.mjs ${run}`,
+    `  node ~/thechat-agent.mjs ${run}`,
   ].join("\n");
 
   const copy = async () => {
@@ -75,7 +75,7 @@ export function AgentSetup({ token }: { token: string }) {
       </fieldset>
       <p className="mb-3 text-[0.857rem] leading-relaxed text-text-muted">
         Run this in the folder the agent should work in, on the computer where the agent is
-        installed and signed in; the bot answers while it is running.
+        installed and signed in. The bot answers while it is running. Needs Node 22 or newer.
       </p>
       <div className="mb-3 overflow-hidden rounded-lg border border-border bg-raised">
         <div className="flex items-center justify-between gap-2 border-b border-border py-1.5 pl-3.5 pr-1.5">
