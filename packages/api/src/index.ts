@@ -63,6 +63,17 @@ webPushConfig();
 await initObservability("thechat-api");
 await getQueueClient();
 
+// Same relative path from src/ (dev) and dist/ (production). A fresh dev
+// checkout can serve the download without a separate adapter build step.
+const adapterDir = `${import.meta.dir}/../../agent-adapter`;
+async function agentDownload() {
+  const file = Bun.file(`${adapterDir}/dist/thechat-agent.mjs`);
+  const headers = { "Content-Type": "text/javascript; charset=utf-8" };
+  if (await file.exists()) return new Response(file, { headers });
+  const build = await Bun.build({ entrypoints: [`${adapterDir}/src/cli.ts`], target: "node" });
+  return new Response(build.outputs[0], { headers });
+}
+
 const app = new Elysia()
   .use(browserCors)
   .use(log.into())
@@ -88,6 +99,7 @@ const app = new Elysia()
   .use(botWorkspaceInviteRoutes)
   .use(mcpRoutes)
   .get("/", () => "TheChat API")
+  .get("/agent/thechat-agent.mjs", agentDownload)
   .get("/health", async ({ db }) => {
     return withSpan(
       "http.health",
