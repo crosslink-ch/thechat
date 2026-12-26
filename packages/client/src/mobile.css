@@ -115,6 +115,10 @@
   [data-emoji-picker] [data-emoji-category] {
     min-width: 0;
   }
+  /* Bot colours in a dialog wrap at that size; eleven per row would overlap. */
+  [role="dialog"] [data-bot-colours] {
+    grid-template-columns: repeat(auto-fill, 44px);
+  }
   /* No hover on touch: the channel menu button is always shown. */
   .app-sidebar [data-channel-menu] {
     opacity: 1;
