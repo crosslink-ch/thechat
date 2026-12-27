@@ -8,7 +8,7 @@ import {
 } from "../stores/recent-reactions";
 import { SharedChatMessage } from "./SharedChatMessage";
 
-// A message on a touch device (jsdom has no hover), with the reaction state
+// A message without a hover toolbar, with the reaction state
 // the chat hooks give it. The picker opens from the message's action sheet.
 function MessageReactions({
   reactions,
@@ -39,6 +39,8 @@ function MessageReactions({
 }
 
 beforeAll(() => {
+  // Exercise the action-sheet fallback, not jsdom’s desktop pointer.
+  vi.stubGlobal("matchMedia", undefined);
   vi.stubGlobal(
     "ResizeObserver",
     class ResizeObserver {

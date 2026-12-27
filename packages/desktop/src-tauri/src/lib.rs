@@ -54,6 +54,12 @@ fn log_level_from_env() -> log::LevelFilter {
     }
 }
 
+// reqwest enables AWS-LC and Tauri's updater enables ring. With both enabled
+// rustls can't pick a provider for WebSockets, so select one before any clients run.
+fn init_tls() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 /// Initialize the tracing subscriber stack.
 ///
 /// The stderr fmt layer is only enabled when `THECHAT_TRACING` is explicitly set,
@@ -430,6 +436,7 @@ pub fn run() {
                 None
             }
         });
+    init_tls();
     init_tracing();
 
     let shell_env: Arc<env::ShellEnv> = Arc::new(env::ShellEnv::resolve());

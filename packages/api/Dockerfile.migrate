@@ -1,7 +1,8 @@
 FROM node:22-slim
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
-RUN npm i -g bun@1.4.2
+# Corepack uses the pnpm version pinned in the root package.json.
+RUN corepack enable
+RUN npm i -g bun@1.4.5
 
 WORKDIR /app
 

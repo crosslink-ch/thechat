@@ -2,7 +2,7 @@ FROM node:22-slim AS builder
 
 # Corepack uses the pnpm version pinned in the root package.json.
 RUN corepack enable
-RUN npm i -g bun@1.4.2
+RUN npm i -g bun@1.4.5
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ COPY packages/agent-adapter/src/ packages/agent-adapter/src/
 RUN pnpm --filter @thechat/api build
 
 # --- Production stage ---
-FROM oven/bun:1.4.2-slim
+FROM oven/bun:1.4.5-slim
 
 WORKDIR /app/packages/api
 

@@ -16,13 +16,18 @@ const message: ChatMessage = {
 };
 
 // The toast store outlives a test: start each one without the last toast.
-beforeEach(() => showToast(""));
+beforeEach(() => {
+  showToast("");
+  // Exercise the action-sheet fallback, not jsdom’s desktop pointer.
+  vi.stubGlobal("matchMedia", undefined);
+});
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
   "clipboard",
 );
 afterEach(() => {
+  vi.unstubAllGlobals();
   if (originalClipboard)
     Object.defineProperty(navigator, "clipboard", originalClipboard);
   else Reflect.deleteProperty(navigator, "clipboard");
@@ -32,7 +37,7 @@ function setClipboard(value: { writeText: (text: string) => Promise<void> } | un
   Object.defineProperty(navigator, "clipboard", { configurable: true, value });
 }
 
-// jsdom has no hover: messages behave as on a touch device, with their
+// Without a hover toolbar, messages expose their
 // actions in the sheet behind the (visually hidden) Message actions button.
 function openSheet() {
   fireEvent.click(screen.getByRole("button", { name: "Message actions" }));

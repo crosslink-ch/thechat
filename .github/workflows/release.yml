@@ -63,7 +63,7 @@ jobs:
       - name: Bundle Node.js runtime
         shell: bash
         run: |
-          NODE_VERSION=24.14.1
+          NODE_VERSION=24.24.0
           RESOURCES_DIR=packages/desktop/src-tauri/resources/node
 
           if [ "$RUNNER_OS" = "Linux" ]; then

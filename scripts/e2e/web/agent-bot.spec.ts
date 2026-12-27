@@ -122,7 +122,10 @@ test('an agent bot is created, set up, messaged and answers in the thread', asyn
   await evidence(page, `${info.project.name}-9-bots-new-key`);
 });
 
-test('a bot that cannot join the workspace is not left behind', async ({ page, request }, info) => {
+// WebKit can bypass page.route once the service worker controls the page.
+// Only the injected refusal needs interception; keep real setup unchanged.
+const refusalTest = test.extend({ serviceWorkers: 'block' });
+refusalTest('a bot that cannot join the workspace is not left behind', async ({ page, request }, info) => {
   const f = await seedWorkspace(request);
   await login(page, f.alice);
   await page.route(/\/bots\/[^/]+\/workspaces$/, route => route.request().method() === 'POST'

@@ -1345,6 +1345,7 @@ mod tests {
     const CODEX_API_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
     fn live_headers() -> HashMap<String, String> {
+        crate::init_tls();
         let access_token =
             std::env::var("CODEX_ACCESS_TOKEN").expect("CODEX_ACCESS_TOKEN env var required");
         let account_id = std::env::var("CODEX_ACCOUNT_ID").unwrap_or_default();

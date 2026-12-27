@@ -23,7 +23,7 @@ export type PushSendOutcome =
 export interface PushRequest {
   url: string;
   headers: Record<string, string>;
-  body: Uint8Array;
+  body: Uint8Array<ArrayBuffer>;
 }
 
 export type PushTransport = (request: PushRequest) => Promise<{
@@ -100,7 +100,7 @@ export async function sendWebPush(
     response = await transport({
       url: details.endpoint,
       headers,
-      body: details.body as Uint8Array,
+      body: new Uint8Array(details.body),
     });
   } catch {
     return { kind: "retry", status: null, retryAfterMs: null };
