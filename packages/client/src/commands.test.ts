@@ -116,13 +116,13 @@ describe("createCommands", () => {
     expect(closePaletteAndRefocusMock).toHaveBeenCalledOnce();
   });
 
-  it("opens the Add Hermes Bot flow from a dedicated command", () => {
+  it("opens the Add bot flow from a dedicated command", () => {
     const navigate = vi.fn();
-    const command = createCommands(navigate).find((c) => c.id === "add-hermes-bot");
+    const command = createCommands(navigate).find((c) => c.id === "add-bot");
 
     expect(command).toMatchObject({
-      id: "add-hermes-bot",
-      label: "Add Hermes Bot",
+      id: "add-bot",
+      label: "Add bot",
     });
 
     command!.execute();

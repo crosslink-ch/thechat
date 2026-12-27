@@ -1,0 +1,16 @@
+{
+  "name": "@thechat/agent-adapter",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "thechat-agent": "dist/thechat-agent.mjs" },
+  "scripts": {
+    "build": "bun build src/cli.ts --target node --outfile dist/thechat-agent.mjs",
+    "test": "bun run build && bun test --timeout=15000"
+  },
+  "devDependencies": {
+    "@thechat/shared": "workspace:*",
+    "@types/bun": "1.3.9",
+    "typescript": "~5.8.3"
+  }
+}

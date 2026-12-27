@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type {
   ChatMessage,
   MessageQuote,
@@ -146,6 +146,7 @@ export async function getMessages(
   options?: {
     limit?: number;
     before?: string;
+    activeSince?: Date;
     threadId?: string;
     unthreaded?: boolean;
     includeAttachments?: boolean;
@@ -165,6 +166,10 @@ export async function getMessages(
   }
   if (options?.before) {
     conditions.push(lt(messages.createdAt, new Date(options.before)));
+  }
+  // Catch-up must find new replies even when the root is far down the timeline.
+  if (options?.activeSince) {
+    conditions.push(or(gte(messages.createdAt, options.activeSince), gte(messages.lastReplyAt, options.activeSince))!);
   }
 
   const rows = await db

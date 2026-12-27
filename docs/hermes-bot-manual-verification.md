@@ -65,7 +65,7 @@ PATH="$HOME/.bun/bin:$PATH" pnpm dev:desktop
 ## 3. Add a Hermes bot and copy its token
 
 Open TheChat desktop, create or select a workspace, open the command palette,
-and run **Add Hermes Bot**.
+and run **Add bot** with **Hermes** selected.
 
 Use any bot name, for example `Koda`, and optional instructions such as
 `Reply concisely in TheChat.` After creation, TheChat shows a `.env` snippet

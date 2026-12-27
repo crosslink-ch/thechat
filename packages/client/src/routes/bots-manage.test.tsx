@@ -31,7 +31,7 @@ vi.mock("../lib/api", () => {
     }),
     { list: { get: mocks.listGet } },
   );
-  return { api: { bots } };
+  return { API_URL: "https://thechat.test", api: { bots } };
 });
 
 vi.mock("../components/HermesBotModal", () => ({
@@ -63,6 +63,8 @@ const secondOwnedBot: OwnedBot = {
   webhookSecret: "whsec_second",
 };
 
+const agentBot: OwnedBot = { ...ownedBot, name: "Claude", kind: "webhook" };
+
 function withWorkspaces(bot: OwnedBot, workspaceIds: string[]): OwnedBot {
   const names = new Map([
     ["ws-1", "Primary Workspace"],
@@ -78,7 +80,11 @@ function withWorkspaces(bot: OwnedBot, workspaceIds: string[]): OwnedBot {
 describe("BotsManageRoute", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useAuthStore.setState({ token: "user-token", loading: false });
+    useAuthStore.setState({
+      token: "user-token",
+      user: { id: "user-1", name: "Owner", email: "owner@example.com", avatar: null, type: "human" },
+      loading: false,
+    });
     useWorkspacesStore.setState({
       workspaces: [
         {
@@ -281,6 +287,48 @@ describe("BotsManageRoute", () => {
 
     expect(await screen.findByDisplayValue("tc_new_api_key")).toBeInTheDocument();
     expect(mocks.rotateKeyPost).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("group", { name: "Setup command" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Hermes", ownedBot],
+    ["Agent", agentBot],
+    ["Webhook", { ...agentBot, webhookUrl: "https://bot.example.com/webhook" }],
+  ])("labels a bot %s", async (label, bot) => {
+    mocks.listGet.mockResolvedValue({ data: [bot], error: null });
+    render(<BotsManageRoute />);
+
+    expect(await screen.findByTestId("bot-list-item-bot-1")).toHaveTextContent(`${label}·`);
+    expect(screen.getByTestId("bot-kind")).toHaveTextContent(new RegExp(`^${label}$`));
+  });
+
+  it("offers the setup command with the new key of an agent bot", async () => {
+    mocks.listGet.mockResolvedValue({ data: [agentBot], error: null });
+    mocks.botGet.mockResolvedValue({ data: agentBot, error: null });
+    render(<BotsManageRoute />);
+    await screen.findByDisplayValue("Claude");
+    fireEvent.click(screen.getAllByRole("button", { name: "Rotate" })[0]);
+    expect(screen.queryByRole("group", { name: "Setup command" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new key" }));
+
+    const snippet = await screen.findByRole("group", { name: "Setup command" });
+    expect(snippet).toHaveTextContent("THECHAT_BOT_TOKEN=tc_new_api_key");
+    expect(snippet).toHaveTextContent("THECHAT_ALLOWED_USERS=owner@example.com");
+    fireEvent.click(screen.getByRole("radio", { name: "OpenCode" }));
+    expect(snippet).toHaveTextContent("node ~/thechat-agent.mjs opencode");
+  });
+
+  it("shows no setup command for a bot that receives webhooks", async () => {
+    const webhookBot = { ...agentBot, webhookUrl: "https://bot.example.com/webhook" };
+    mocks.listGet.mockResolvedValue({ data: [webhookBot], error: null });
+    mocks.botGet.mockResolvedValue({ data: webhookBot, error: null });
+    render(<BotsManageRoute />);
+    await screen.findByDisplayValue("Claude");
+    fireEvent.click(screen.getAllByRole("button", { name: "Rotate" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new key" }));
+
+    expect(await screen.findByDisplayValue("tc_new_api_key")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Setup command" })).not.toBeInTheDocument();
   });
 
   it("never displays a delayed API-key response under a different bot", async () => {

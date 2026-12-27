@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { botAppearanceFor } from "../lib/bot-appearance";
 import { BOT_CREATED_EVENT } from "../lib/bot-events";
 import { edenErrorMessage } from "../lib/eden";
+import { AgentSetup } from "../components/AgentSetup";
 import { Avatar } from "../components/Avatar";
 import { BotAppearancePicker } from "../components/BotAppearancePicker";
 import { openHermesBotModal } from "../components/HermesBotModal";
@@ -29,10 +30,20 @@ type WorkspaceRow = {
   connected: boolean;
 };
 
-function BotKindBadge({ kind }: { kind: OwnedBot["kind"] }) {
+/** A plain bot nothing is posted to: an agent connects with its token. */
+function isAgentBot(bot: OwnedBot) {
+  return bot.kind === "webhook" && !bot.webhookUrl;
+}
+
+function botKindLabel(bot: OwnedBot) {
+  if (bot.kind === "hermes") return "Hermes";
+  return isAgentBot(bot) ? "Agent" : "Webhook";
+}
+
+function BotKindBadge({ bot }: { bot: OwnedBot }) {
   return (
-    <span className="rounded-full border border-border bg-white/[0.04] px-2 py-0.5 text-[0.714rem] font-semibold uppercase tracking-wide text-text-dimmed">
-      {kind === "hermes" ? "Hermes" : "Webhook"}
+    <span data-testid="bot-kind" className="rounded-full border border-border bg-white/[0.04] px-2 py-0.5 text-[0.714rem] font-semibold uppercase tracking-wide text-text-dimmed">
+      {botKindLabel(bot)}
     </span>
   );
 }
@@ -417,7 +428,7 @@ export function BotsManageRoute() {
             className={buttonClass("primary", "md")}
           >
             <Plus size={16} aria-hidden="true" />
-            Add Hermes bot
+            Add bot
           </button>
         </div>
 
@@ -445,7 +456,7 @@ export function BotsManageRoute() {
             </div>
             <h2 className="mt-4 text-[1.071rem] font-semibold text-text">No bots yet</h2>
             <p className="mx-auto mt-1 max-w-[440px] text-[0.929rem] leading-relaxed text-text-muted">
-              Create a Hermes bot, then return here to manage its workspaces, credentials, and access.
+              Add a bot, then return here to manage its workspaces, credentials, and access.
             </p>
             <button
               type="button"
@@ -453,7 +464,7 @@ export function BotsManageRoute() {
               className={`mt-5 ${buttonClass("primary", "md")}`}
             >
               <Plus size={16} aria-hidden="true" />
-              Add Hermes bot
+              Add bot
             </button>
           </div>
         ) : (
@@ -497,7 +508,7 @@ export function BotsManageRoute() {
                             />
                           </div>
                           <div className="mt-1 flex items-center gap-1.5 text-[0.786rem] text-text-dimmed">
-                            <span>{bot.kind === "hermes" ? "Hermes" : "Webhook"}</span>
+                            <span>{botKindLabel(bot)}</span>
                             <span>·</span>
                             <span>{bot.workspaces.length} workspace{bot.workspaces.length === 1 ? "" : "s"}</span>
                           </div>
@@ -527,7 +538,7 @@ export function BotsManageRoute() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="min-w-0 truncate text-[1.214rem] font-semibold tracking-tight text-text">{selectedBot.name}</h2>
-                        <BotKindBadge kind={selectedBot.kind} />
+                        <BotKindBadge bot={selectedBot} />
                       </div>
                       <div className="mt-1 break-all font-mono text-[0.786rem] text-text-dimmed">{selectedBot.id}</div>
                       <button
@@ -688,6 +699,11 @@ export function BotsManageRoute() {
                             : "Copy"}
                         </button>
                       </div>
+                    </div>
+                  )}
+                  {revealedApiKey?.botId === selectedBot.id && isAgentBot(selectedBot) && (
+                    <div className="mb-4 rounded-lg border border-border p-3.5">
+                      <AgentSetup key={revealedApiKey.value} token={revealedApiKey.value} />
                     </div>
                   )}
 

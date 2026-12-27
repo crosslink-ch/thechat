@@ -103,6 +103,18 @@ function activity(person: Person) {
 }
 
 describe("Reply threads", () => {
+  test("catch-up includes older roots with new replies but not inactive roots", async () => {
+    const { ana, ben, channelId } = await fixture("catchup");
+    const root = await send(ana, channelId, "old root");
+    await send(ana, channelId, "inactive");
+    const reply = await send(ben, channelId, "new reply", { parentMessageId: root.id });
+    const fresh = await send(ana, channelId, "new root");
+    const path = `/messages/${channelId}?activeSince=${encodeURIComponent(reply.createdAt)}`;
+    const timeline = await ok("GET", path, undefined, ana.token);
+    expect(timeline.map((m: { id: string }) => m.id)).toEqual([root.id, fresh.id]);
+    expect((await req("GET", `/messages/${channelId}?activeSince=invalid`, undefined, ana.token)).status).toBe(400);
+  });
+
   test("replies stay out of the timeline, flatten to the root and summarize on it", async () => {
     const { ana, ben, cleo, channelId } = await fixture("timeline");
     const root = await send(ana, channelId, "Shall we ship Friday?");

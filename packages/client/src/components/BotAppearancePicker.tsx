@@ -93,6 +93,7 @@ export function BotAppearancePicker({
         <div
           role="group"
           aria-label="Colour"
+          data-bot-colours
           className="grid max-w-[340px] grid-cols-11 gap-2"
         >
           {BOT_AVATAR_COLORS.map((color) => {

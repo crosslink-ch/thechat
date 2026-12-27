@@ -137,6 +137,13 @@ describe("command mode (Ctrl+Shift+P)", () => {
     expect(screen.getByText("No matching commands")).toBeInTheDocument();
   });
 
+  it.each(["add bot", "hermes", "Claude", "opencode"])("finds Add bot by typing %s", async (text) => {
+    useCommandsStore.getState().setCommands(createCommands(vi.fn()));
+    await open(openPaletteInCommandMode);
+    type(text);
+    expect(rows().map((row) => row.getAttribute("aria-label"))).toContain("Add bot");
+  });
+
   it("runs the highlighted command with arrows and Enter, or by click", async () => {
     const commands = makeTestCommands();
     useCommandsStore.getState().setCommands(commands);

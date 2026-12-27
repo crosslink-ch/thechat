@@ -241,7 +241,13 @@ export const messageRoutes = new Elysia({ prefix: "/messages" })
   // Ordinary clients and bots retain the array response and pagination contract.
   .get("/:conversationId", async ({ params, query, user, set }) => {
     try {
+      const since = z.string().datetime({ offset: true }).optional().safeParse(query.activeSince);
+      if (!since.success) {
+        set.status = 400;
+        return { error: "Expected an ISO timestamp for activeSince" };
+      }
       return await getMessages(params.conversationId, user.id, {
+        activeSince: since.data ? new Date(since.data) : undefined,
         limit: Number(query.limit) || undefined,
         before: (query.before as string) || undefined,
         threadId: (query.threadId as string) || undefined,

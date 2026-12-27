@@ -219,6 +219,10 @@ SUITES = [
         "cmd": ["pnpm", "--filter", "@thechat/api", "test"],
     },
     {
+        "name": "agent-adapter",
+        "cmd": ["pnpm", "--filter", "@thechat/agent-adapter", "test"],
+    },
+    {
         "name": "client",
         "cmd": ["pnpm", "--filter", "@thechat/client", "test:unit"],
         "vitest": True,
