@@ -1,6 +1,6 @@
 # PostgreSQL durable queues (pg-boss)
 
-The API and worker use **pg-boss 12.38.0**, pinned in the lockfile, on **Bun 1.4.5**. PostgreSQL 13+ is required by pg-boss; the acceptance smoke runs against PostgreSQL 17. Redis remains necessary for realtime fanout/presence. BullMQ is retained **only** for the explicit legacy importer, not as a live queue backend.
+The API and worker use **pg-boss 12.38.2**, pinned in the lockfile, on **Bun 1.4.5**. PostgreSQL 13+ is required by pg-boss; the acceptance smoke runs against PostgreSQL 17. Redis remains necessary for realtime fanout/presence. BullMQ is retained **only** for the explicit legacy importer, not as a live queue backend.
 
 ## Runtime contract
 

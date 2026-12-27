@@ -82,7 +82,7 @@ function returnedSessionToken(data: unknown): string | null {
 let authMutationQueue: Promise<void> = Promise.resolve();
 
 function runAuthMutation<T>(mutation: () => Promise<T>): Promise<T> {
-  const run = () => isWeb && navigator.locks?.request
+  const run = async (): Promise<T> => isWeb && navigator.locks?.request
     ? navigator.locks.request("thechat:auth-mutation", mutation)
     : mutation();
   const result = authMutationQueue.then(run, run);

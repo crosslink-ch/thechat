@@ -3,6 +3,10 @@ packages:
 
 minimumReleaseAge: 10080
 
+# 1.44.4 leaves paste targeting the copied link after sending (link-paste.browser.mjs).
+overrides:
+  prosemirror-view: 1.42.9
+
 onlyBuiltDependencies:
   - edgedriver
   - electron
