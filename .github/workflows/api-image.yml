@@ -6,6 +6,10 @@ on:
     paths:
       - "packages/api/**"
       - "packages/shared/**"
+      - "packages/agent-adapter/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - ".github/workflows/api-image.yml"
   workflow_dispatch:
 
